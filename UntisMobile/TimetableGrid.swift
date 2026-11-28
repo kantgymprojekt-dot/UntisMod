@@ -193,6 +193,7 @@ private struct DayColumnView: View {
 
                 LessonBlockView(
                     entry: item.entry,
+                    size: CGSize(width: columnWidth, height: blockHeight),
                     zoom: zoom,
                     showRooms: showRooms,
                     showSubjectColours: showSubjectColours
@@ -242,6 +243,8 @@ struct PeriodTimeCell: View {
 /// - A double (or longer) period always shows the room, at any zoom level.
 struct LessonBlockView: View {
     let entry: TimetableEntry
+    /// Size of the badge on screen; text shrinks in narrow columns and lines drop out when they do not fit.
+    let size: CGSize
     let zoom: CGFloat
     let showRooms: Bool
     let showSubjectColours: Bool
@@ -249,11 +252,16 @@ struct LessonBlockView: View {
     /// Single periods reveal the room from this zoom level on.
     static let roomZoomThreshold: CGFloat = 1.3
 
-    private var scale: CGFloat { min(max(zoom, 0.85), 1.6) }
+    private var zoomScale: CGFloat { min(max(zoom, 0.85), 1.6) }
+    /// 1 in a wide column, down to 0.6 in a narrow one (week view).
+    private var widthScale: CGFloat { min(1, max(0.6, (size.width - 26) / 72)) }
+    private var fontSize: CGFloat { 14 * zoomScale * widthScale }
+    private var lineHeight: CGFloat { fontSize * 1.22 }
+    private var fittingLines: Int { max(1, Int((size.height - 14) / lineHeight)) }
     private var isCancelled: Bool { entry.status == .cancelled }
 
     private var showsRoom: Bool {
-        guard showRooms, !entry.room.isEmpty else { return false }
+        guard showRooms, !entry.room.isEmpty, fittingLines >= 3 else { return false }
         return entry.span >= 2 || zoom >= Self.roomZoomThreshold
     }
 
@@ -288,15 +296,16 @@ struct LessonBlockView: View {
         let accent = entry.status.accent
         let isNormal = entry.status == .normal
 
-        return VStack(alignment: .leading, spacing: 4 * scale) {
-            teacherLine
+        return VStack(alignment: .leading, spacing: 0) {
+            // Top to bottom: teacher, subject, room. With little space the subject stays and the rest drops out.
+            if fittingLines >= 2, !entry.teacher.isEmpty { teacherLine }
             subjectLine
             if showsRoom { roomLine }
             Spacer(minLength: 0)
         }
-        .padding(.leading, 17)
-        .padding(.trailing, 6)
-        .padding(.vertical, 9)
+        .padding(.leading, 11 + 6 * widthScale)
+        .padding(.trailing, 5)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(entry.status.fill)
         .overlay {
@@ -317,12 +326,23 @@ struct LessonBlockView: View {
         .overlay(alignment: .topTrailing) {
             statusIcon
         }
+        .overlay(alignment: .bottomTrailing) {
+            // Small "i" badge when the period has notes.
+            if !entry.infoText.isEmpty, entry.status == .normal, size.height >= lineHeight * 3 {
+                UntisIcon(asset: "untis_ic_info_filled", symbol: "info.circle.fill")
+                    .foregroundStyle(Color.white.opacity(0.85))
+                    .frame(width: 14, height: 14)
+                    .padding(4)
+                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .padding(4)
+            }
+        }
         .clipShape(shape)
         .overlay {
             // Exams, cancellations and changes get a clear outline; regular lessons a hairline.
             shape.strokeBorder(isNormal ? UntisPalette.lessonBorder : accent, lineWidth: isNormal ? 0.65 : 1.6)
         }
-        .padding(1.5)
+        .padding(1)
     }
 
     @ViewBuilder
@@ -330,12 +350,12 @@ struct LessonBlockView: View {
         switch entry.status {
         case .exam:
             UntisIcon(asset: "untis_ic_exam", symbol: "doc.text")
-                .frame(width: 9 * scale, height: 9 * scale)
+                .frame(width: 9 * zoomScale, height: 9 * zoomScale)
                 .foregroundStyle(entry.status.accent)
                 .padding(3)
         case .cancelled:
             UntisIcon(asset: "untis_ic_cancel_lesson", symbol: "xmark.circle")
-                .frame(width: 9 * scale, height: 9 * scale)
+                .frame(width: 9 * zoomScale, height: 9 * zoomScale)
                 .foregroundStyle(entry.status.accent)
                 .padding(3)
         default:
@@ -348,14 +368,14 @@ struct LessonBlockView: View {
     private var teacherLine: some View {
         HStack(spacing: 3) {
             Text(entry.teacher.isEmpty ? "—" : entry.teacher)
-                .font(.system(size: 15 * scale, weight: .bold))
+                .font(.system(size: fontSize, weight: .bold))
                 .strikethrough(isCancelled)
                 .foregroundStyle(primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             if entry.status == .substitution, !entry.originalTeacher.isEmpty, entry.originalTeacher != entry.teacher {
                 Text(entry.originalTeacher)
-                    .font(.system(size: 7.5 * scale, weight: .regular))
+                    .font(.system(size: fontSize * 0.55, weight: .regular))
                     .strikethrough()
                     .foregroundStyle(secondaryText.opacity(0.7))
                     .lineLimit(1)
@@ -366,14 +386,14 @@ struct LessonBlockView: View {
     private var subjectLine: some View {
         HStack(spacing: 3) {
             Text(entry.subject.isEmpty ? "—" : entry.subject)
-                .font(.system(size: 15 * scale, weight: .regular))
+                .font(.system(size: fontSize, weight: .regular))
                 .strikethrough(isCancelled)
                 .foregroundStyle(primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
             if entry.status == .substitution, !entry.originalSubject.isEmpty, entry.originalSubject != entry.subject {
                 Text(entry.originalSubject)
-                    .font(.system(size: 7.5 * scale, weight: .regular))
+                    .font(.system(size: fontSize * 0.55, weight: .regular))
                     .strikethrough()
                     .foregroundStyle(secondaryText.opacity(0.7))
                     .lineLimit(1)
@@ -386,14 +406,14 @@ struct LessonBlockView: View {
         if entry.status == .roomChange {
             HStack(spacing: 3) {
                 Text(entry.room)
-                    .font(.system(size: 10 * scale, weight: .bold))
+                    .font(.system(size: fontSize * 0.85, weight: .bold))
                     .foregroundStyle(Color.black.opacity(0.88))
                     .lineLimit(1)
                     .padding(.horizontal, 3)
                     .background(UntisPalette.changeBorder, in: RoundedRectangle(cornerRadius: 2))
                 if !entry.originalRoom.isEmpty, entry.originalRoom != entry.room {
                     Text(entry.originalRoom)
-                        .font(.system(size: 7.5 * scale, weight: .regular))
+                        .font(.system(size: fontSize * 0.55, weight: .regular))
                         .strikethrough()
                         .foregroundStyle(secondaryText.opacity(0.7))
                         .lineLimit(1)
@@ -401,7 +421,7 @@ struct LessonBlockView: View {
             }
         } else {
             Text(entry.room)
-                .font(.system(size: 15 * scale, weight: .regular))
+                .font(.system(size: fontSize, weight: .regular))
                 .strikethrough(isCancelled)
                 .foregroundStyle(primaryText)
                 .lineLimit(1)

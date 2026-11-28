@@ -17,6 +17,7 @@
 		A10000000000000000000009 /* LessonDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* LessonDetailView.swift */; };
 		A10000000000000000000010 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* LoginView.swift */; };
 		A10000000000000000000011 /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* Sheets.swift */; };
+		A10000000000000000000012 /* LocalOverrides.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* LocalOverrides.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -32,6 +33,7 @@
 		A20000000000000000000010 /* LessonDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonDetailView.swift; sourceTree = "<group>"; };
 		A20000000000000000000011 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		A20000000000000000000012 /* Sheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sheets.swift; sourceTree = "<group>"; };
+		A20000000000000000000013 /* LocalOverrides.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalOverrides.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -62,6 +64,7 @@
 				A20000000000000000000010 /* LessonDetailView.swift */,
 				A20000000000000000000011 /* LoginView.swift */,
 				A20000000000000000000012 /* Sheets.swift */,
+				A20000000000000000000013 /* LocalOverrides.swift */,
 				A20000000000000000000004 /* Assets.xcassets */,
 			);
 		};
@@ -121,7 +124,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		A30000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* Models.swift in Sources */, A10000000000000000000002 /* ContentView.swift in Sources */, A10000000000000000000003 /* UntisCloneApp.swift in Sources */, A10000000000000000000005 /* Theme.swift in Sources */, A10000000000000000000006 /* UntisAPI.swift in Sources */, A10000000000000000000007 /* AppModel.swift in Sources */, A10000000000000000000008 /* TimetableGrid.swift in Sources */, A10000000000000000000009 /* LessonDetailView.swift in Sources */, A10000000000000000000010 /* LoginView.swift in Sources */, A10000000000000000000011 /* Sheets.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A30000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* Models.swift in Sources */, A10000000000000000000002 /* ContentView.swift in Sources */, A10000000000000000000003 /* UntisCloneApp.swift in Sources */, A10000000000000000000005 /* Theme.swift in Sources */, A10000000000000000000006 /* UntisAPI.swift in Sources */, A10000000000000000000007 /* AppModel.swift in Sources */, A10000000000000000000008 /* TimetableGrid.swift in Sources */, A10000000000000000000009 /* LessonDetailView.swift in Sources */, A10000000000000000000010 /* LoginView.swift in Sources */, A10000000000000000000011 /* Sheets.swift in Sources */, A10000000000000000000012 /* LocalOverrides.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */

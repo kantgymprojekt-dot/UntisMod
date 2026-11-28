@@ -89,6 +89,7 @@ struct ContentView: View {
     @StateObject private var app = AppModel()
     @StateObject private var timetable = TimetableStore()
     @StateObject private var passcodes = PasscodeStore()
+    @StateObject private var overrides = LocalOverrideStore()
 
     @State private var selectedTab: MainTab = .timetable
     @State private var selectedDate = UntisCalendar.normalized(Date())
@@ -98,7 +99,9 @@ struct ContentView: View {
     @State private var fullScreenPage: FullScreenPage?
     @State private var detailItem: DetailItem?
     @State private var showResetConfirmation = false
-    @State private var showEditInfo = false
+    @State private var editingDate: Date?
+    @State private var pendingRow: Int?
+    @State private var showClearConfirmation = false
     @State private var refreshToken = 0
     @State private var dragX: CGFloat = 0
 
@@ -148,7 +151,7 @@ struct ContentView: View {
             .tabItem { tabLabel(.profile) }
             .tag(MainTab.profile)
         }
-        .tint(UntisPalette.brand)
+        .tint(UntisPalette.tabTint)
         .sheet(item: $activeSheet) { sheet in
             sheetContent(for: sheet)
         }
@@ -168,10 +171,15 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) { }
         }
-        .alert("Edit mode", isPresented: $showEditInfo) {
-            Button("Ok", role: .cancel) { }
-        } message: {
-            Text("Editing is only available for the offline demo timetable. Your school's timetable is read-only. Log out to edit the demo week.")
+        .confirmationDialog(
+            "Remove all local test changes from this timetable?",
+            isPresented: $showClearConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Remove changes", role: .destructive) {
+                if let scope = overrideScope { overrides.clear(scope: scope) }
+            }
+            Button("Cancel", role: .cancel) { }
         }
         .task(id: loadKey) {
             await app.ensureLoaded(for: visibleDates + pageDates(1) + pageDates(-1))
@@ -182,8 +190,8 @@ struct ContentView: View {
         .onChange(of: selectedTab) { newValue in
             if newValue != .timetable { isEditMode = false }
         }
-        .onChange(of: app.isLive) { live in
-            if live { isEditMode = false }
+        .onChange(of: app.isLive) { _ in
+            isEditMode = false
         }
     }
 
@@ -191,8 +199,16 @@ struct ContentView: View {
         Label {
             Text(tab.rawValue)
         } icon: {
-            Image(tab.iconName)
+            tabImage(tab)
         }
+    }
+
+    private func tabImage(_ tab: MainTab) -> Image {
+        if tab == .timetable,
+           let icon = TabIcon.timetable(day: UntisCalendar.calendar.component(.day, from: Date())) {
+            return Image(uiImage: icon)
+        }
+        return Image(tab.iconName)
     }
 
     private func tabPage<Content: View>(_ tab: MainTab, @ViewBuilder content: () -> Content) -> some View {
@@ -212,6 +228,7 @@ struct ContentView: View {
     private var timetableContent: some View {
         if isEditMode { editModeBanner }
         if app.isLive, let message = app.errorMessage { errorBanner(message) }
+        if let scope = overrideScope, overrides.hasOverrides(scope: scope) { localChangesBanner }
         dateStrip
         timetableBody
     }
@@ -225,9 +242,9 @@ struct ContentView: View {
             LessonEditorSheet(
                 lesson: lesson,
                 isNew: isNew,
-                periods: timetable.periods,
-                onSave: { timetable.upsert($0) },
-                onDelete: { timetable.delete(id: $0) }
+                periods: activePeriods,
+                onSave: { saveLesson($0) },
+                onDelete: { deleteLesson($0) }
             )
         case .setPasscode:
             PasscodeSheet(passcodes: passcodes, mode: .set, onSuccess: {
@@ -236,12 +253,8 @@ struct ContentView: View {
         case .enterPasscode:
             PasscodeSheet(passcodes: passcodes, mode: .enter, onSuccess: {
                 activeSheet = nil
-                if app.isLive {
-                    showEditInfo = true
-                } else {
-                    isEditMode = true
-                    selectedTab = .timetable
-                }
+                isEditMode = true
+                selectedTab = .timetable
             })
         case .goToDate:
             GoToDateSheet(selectedDate: Binding(
@@ -383,6 +396,29 @@ struct ContentView: View {
                 .frame(width: 30, height: 38)
         }
         .accessibilityLabel("More")
+    }
+
+    private var localChangesBanner: some View {
+        HStack(spacing: 8) {
+            UntisIcon(asset: "untis_ic_edit", symbol: "pencil")
+                .foregroundStyle(UntisPalette.brand)
+                .frame(width: 15, height: 15)
+            Text("Local test changes – only on this device")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(UntisPalette.title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 4)
+            Button("Remove") { showClearConfirmation = true }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(UntisPalette.brand)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(UntisPalette.brand.opacity(0.08))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(UntisPalette.separator).frame(height: 0.6)
+        }
     }
 
     private var editModeBanner: some View {
@@ -531,14 +567,50 @@ struct ContentView: View {
 
     // MARK: Data helpers
 
+    /// Identifies the timetable that local test changes belong to (nil for the demo week).
+    private var overrideScope: String? {
+        guard let profile = app.profile, let element = app.element else { return nil }
+        return "\(profile.server)|\(profile.school)|\(element.type)-\(element.id)"
+    }
+
+    private func saveLesson(_ lesson: Lesson) {
+        guard app.isLive, let scope = overrideScope else {
+            timetable.upsert(lesson)
+            return
+        }
+        let periods = activePeriods
+        guard let row = periods.firstIndex(where: { $0.number == lesson.periodNumber }) else { return }
+        let week = UntisCalendar.monday(of: editingDate ?? selectedDate)
+        let date = UntisCalendar.addingDays(week, lesson.dayIndex)
+        overrides.set(lesson, dateKey: UntisCalendar.key(date), row: row, scope: scope)
+    }
+
+    private func deleteLesson(_ id: UUID) {
+        guard app.isLive, let scope = overrideScope, let date = editingDate else {
+            timetable.delete(id: id)
+            return
+        }
+        let periods = activePeriods
+        // The slot is blanked; the editor was opened for exactly this slot.
+        guard let row = pendingRow, row < periods.count else { return }
+        let blank = Lesson(dayIndex: UntisCalendar.dayIndex(of: date), periodNumber: periods[row].number, subject: "", teacher: "", room: "")
+        overrides.set(blank, dateKey: UntisCalendar.key(date), row: row, removed: true, scope: scope)
+    }
+
     private var activePeriods: [PeriodDefinition] {
         app.isLive ? app.livePeriods : timetable.periods
     }
 
     private func entries(for date: Date) -> [TimetableEntry] {
         if app.isLive {
-            let all = app.entries(for: date)
-            return showCancelledLessons ? all : all.filter { $0.status != .cancelled }
+            return OverrideApplier.apply(
+                to: app.entries(for: date),
+                date: date,
+                periods: app.livePeriods,
+                overrides: overrideScope.map { overrides.overrides(scope: $0) } ?? [],
+                isEditMode: isEditMode,
+                showCancelled: showCancelledLessons
+            )
         }
         return EntryBuilder.demoEntries(
             for: date,
@@ -595,19 +667,38 @@ struct ContentView: View {
     }
 
     private func handleEntryTap(_ entry: TimetableEntry) {
-        if isEditMode && !app.isLive {
-            let periods = timetable.periods
+        if isEditMode {
+            let periods = activePeriods
             guard entry.startRow < periods.count else { return }
+            let dayIndex = UntisCalendar.dayIndex(of: entry.date)
+            editingDate = entry.date
+            pendingRow = entry.startRow
 
             if entry.isPlaceholder {
                 let lesson = Lesson(
-                    dayIndex: UntisCalendar.dayIndex(of: entry.date),
+                    dayIndex: dayIndex,
                     periodNumber: periods[entry.startRow].number,
                     subject: "",
                     teacher: "",
                     room: ""
                 )
                 activeSheet = AppSheet(kind: .lessonEditor(lesson, isNew: true))
+            } else if app.isLive {
+                let lesson = Lesson(
+                    dayIndex: dayIndex,
+                    periodNumber: periods[entry.startRow].number,
+                    subject: entry.subject,
+                    teacher: entry.teacher,
+                    room: entry.room,
+                    subjectColorHex: entry.colorHex,
+                    status: entry.status,
+                    cancelledDisplayMode: entry.isHidden ? .hidden : .strikethrough,
+                    originalSubject: entry.originalSubject,
+                    originalTeacher: entry.originalTeacher,
+                    originalRoom: entry.originalRoom,
+                    infoText: entry.infoText
+                )
+                activeSheet = AppSheet(kind: .lessonEditor(lesson, isNew: false))
             } else if let existing = timetable.lessons.first(where: { $0.id.uuidString == entry.id }) {
                 activeSheet = AppSheet(kind: .lessonEditor(existing, isNew: false))
             }

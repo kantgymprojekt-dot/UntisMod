@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Lesson editor (offline demo only)
+// MARK: - Lesson editor
 
 struct LessonEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -467,7 +467,7 @@ struct HelpSheet: View {
                 }
                 if !isLive {
                     Section("Editing the demo timetable") {
-                        Text("Set a four-digit code from the three-dot menu. Enter that code to unlock editing of the demo week. After three incorrect attempts, editing is locked for five minutes.")
+                        Text("Set a four-digit code from the three-dot menu. Enter that code to unlock Edit Mode. Changes to your school timetable are local test changes that stay on this device. After three incorrect attempts, editing is locked for five minutes.")
                     }
                 }
             }

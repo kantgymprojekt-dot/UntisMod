@@ -37,7 +37,7 @@ Icons (`Assets.xcassets/untis_ic_*`, converted from the 6.8.3 vector drawables t
 - The timetable itself is loaded like the official app does it, from the REST view API (`/WebUntis/api/rest/view/v1/timetable/entries`), which includes teacher names and exam periods. If a school blocks it, the app falls back to the JSON-RPC `getTimetable`.
 - The password is stored in the iOS keychain, never in `UserDefaults`. If the Untis session expires, the app signs in again once and retries.
 - The title in the timetable header opens the class picker; **My timetable** returns to the logged-in account. If a school does not allow students to call `getKlassen`, the picker shows the server's error and **My timetable** still works.
-- Live data is read-only. The edit code, Edit Mode and Reset only apply to the offline demo week.
+- Edit Mode (unlocked with the edit code) also works on the school timetable as **local test changes**: they are stored per timetable on this device only, survive a restart, show a "Local test changes" bar with a Remove button, and never change anything on the school's server.
 
 ## Timetable behaviour
 

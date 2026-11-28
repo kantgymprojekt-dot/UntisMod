@@ -16,6 +16,8 @@ enum UntisPalette {
     static let navigationSubtitle = adaptive(light: "#919DA6", dark: "#67747E")
     /// Day numbers and weekday letters: white in dark mode; only today uses `brand`.
     static let dateText = adaptive(light: "#414D55", dark: "#FFFFFF")
+    /// Selected / pressed tab items: white in dark mode (not orange), like the Untis app.
+    static let tabTint = adaptive(light: "#26396A", dark: "#FFFFFF")
     static let separator = adaptive(light: "#DCDFE5", dark: "#414D55")
     static let gridLine = adaptive(light: "#E7E9EC", dark: "#303438")
 
@@ -194,5 +196,37 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+
+// MARK: - Calendar tab icon that shows today's day number
+
+@MainActor
+enum TabIcon {
+    private static var cache: [Int: UIImage] = [:]
+
+    /// The official calendar outline with the day of the month drawn inside (e.g. 9, 28).
+    static func timetable(day: Int) -> UIImage? {
+        if let cached = cache[day] { return cached }
+
+        let content = ZStack {
+            Image("untis_ic_timetable")
+                .renderingMode(.template)
+                .resizable()
+                .frame(width: 28, height: 28)
+            Text("\(day)")
+                .font(.system(size: day >= 10 ? 10 : 11, weight: .bold))
+                .offset(y: 4.5)
+        }
+        .frame(width: 28, height: 28)
+        .foregroundStyle(Color.black)
+
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = UIScreen.main.scale
+        guard let image = renderer.uiImage else { return nil }
+        let template = image.withRenderingMode(.alwaysTemplate)
+        cache[day] = template
+        return template
     }
 }
