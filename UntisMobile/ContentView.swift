@@ -35,6 +35,15 @@ private enum TimetableViewMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var iconName: String {
+        switch self {
+        case .day: return "untis_ic_tt_day"
+        case .twoDays: return "untis_ic_tt_2_day"
+        case .threeDays: return "untis_ic_tt_3_day"
+        case .week: return "untis_ic_tt_week"
+        }
+    }
+
     var numberOfDays: Int {
         switch self {
         case .day: return 1
@@ -61,17 +70,17 @@ private struct AppSheet: Identifiable {
     let kind: AppSheetKind
 }
 
-/// Full-screen pages are kept in one enum so SwiftUI only has one cover to manage.
 private enum FullScreenPage: Identifiable {
     case login
-    case lesson(TimetableEntry, periodLabel: String)
 
-    var id: String {
-        switch self {
-        case .login: return "login"
-        case .lesson(let entry, _): return "lesson-\(entry.id)"
-        }
-    }
+    var id: String { "login" }
+}
+
+/// The tapped period plus every period that runs at the same time (shown as tabs).
+private struct DetailItem: Identifiable {
+    let id = UUID()
+    let group: [TimetableEntry]
+    let selected: Int
 }
 
 // MARK: - Main screen
@@ -87,10 +96,11 @@ struct ContentView: View {
     @State private var isEditMode = false
     @State private var activeSheet: AppSheet?
     @State private var fullScreenPage: FullScreenPage?
+    @State private var detailItem: DetailItem?
     @State private var showResetConfirmation = false
     @State private var showEditInfo = false
     @State private var refreshToken = 0
-    @State private var slideDirection = 1
+    @State private var dragX: CGFloat = 0
 
     @AppStorage("untis.mobile.showCancelledLessons") private var showCancelledLessons = true
     @AppStorage("untis.mobile.showRooms") private var showRooms = true
@@ -117,6 +127,13 @@ struct ContentView: View {
             tabPage(.timetable) {
                 timetableContent
             }
+            .sheet(item: $detailItem) { item in
+                LessonDetailView(group: item.group, selected: item.selected, showRooms: showRooms) {
+                    detailItem = nil
+                }
+                .presentationDetents([.large])
+                .opaqueSheetBackground(UntisPalette.surface)
+            }
             .tabItem { tabLabel(.timetable) }
             .tag(MainTab.timetable)
 
@@ -124,7 +141,8 @@ struct ContentView: View {
                 ProfileScreen(
                     app: app,
                     onLogin: { fullScreenPage = .login },
-                    onAbout: { activeSheet = AppSheet(kind: .info) }
+                    onAbout: { activeSheet = AppSheet(kind: .info) },
+                    onOptions: { activeSheet = AppSheet(kind: .options) }
                 )
             }
             .tabItem { tabLabel(.profile) }
@@ -156,7 +174,7 @@ struct ContentView: View {
             Text("Editing is only available for the offline demo timetable. Your school's timetable is read-only. Log out to edit the demo week.")
         }
         .task(id: loadKey) {
-            await app.ensureLoaded(for: visibleDates)
+            await app.ensureLoaded(for: visibleDates + pageDates(1) + pageDates(-1))
         }
         .onAppear {
             if !onboardingDone && !app.isLive { fullScreenPage = .login }
@@ -253,10 +271,6 @@ struct ContentView: View {
                 onboardingDone = true
                 fullScreenPage = nil
             }
-        case .lesson(let entry, let periodLabel):
-            LessonDetailView(entry: entry, periodLabel: periodLabel, showRooms: showRooms) {
-                fullScreenPage = nil
-            }
         }
     }
 
@@ -337,26 +351,26 @@ struct ContentView: View {
                 Button("Set code") { activeSheet = AppSheet(kind: .setPasscode) }
             }
 
-            Divider()
-
-            Button("Go to Date") { activeSheet = AppSheet(kind: .goToDate) }
-
-            Section("View") {
-                ForEach(TimetableViewMode.allCases) { mode in
-                    Button {
-                        displayMode = mode
-                    } label: {
-                        if displayMode == mode {
-                            UntisLabel(mode.rawValue, icon: "untis_ic_check_small")
-                        } else {
-                            Text(mode.rawValue)
-                        }
-                    }
-                }
+            Button {
+                activeSheet = AppSheet(kind: .goToDate)
+            } label: {
+                UntisLabel("Go to Date", icon: "untis_ic_datepicker")
             }
 
-            Button("Options") { activeSheet = AppSheet(kind: .options) }
-            Button("Help") { activeSheet = AppSheet(kind: .help) }
+            Section("View") {
+                Picker("View", selection: $displayMode) {
+                    ForEach(TimetableViewMode.allCases) { mode in
+                        UntisLabel(mode.rawValue, icon: mode.iconName).tag(mode)
+                    }
+                }
+                .pickerStyle(.inline)
+            }
+
+            Button {
+                activeSheet = AppSheet(kind: .help)
+            } label: {
+                UntisLabel("Help", icon: "untis_ic_help")
+            }
 
             if !app.isLive {
                 Divider()
@@ -440,33 +454,34 @@ struct ContentView: View {
                 .frame(width: timeColumnWidth, height: 57, alignment: .leading)
                 .padding(.leading, 4)
 
-                ZStack {
+                ZStack(alignment: .leading) {
                     HStack(spacing: 0) {
-                        ForEach(dates, id: \.self) { date in
-                            Button {
-                                selectedDate = date
-                            } label: {
-                                // Orange only for today; every other day is white (dark mode).
-                                VStack(spacing: 2) {
-                                    Text(String(UntisFormat.weekdayShort.string(from: date).prefix(2)))
-                                        .font(.system(size: 13, weight: .semibold))
-                                    Text("\(UntisCalendar.calendar.component(.day, from: date))")
-                                        .font(.system(size: 17, weight: .bold))
+                        ForEach([-1, 0, 1], id: \.self) { offset in
+                            HStack(spacing: 0) {
+                                ForEach(pageDates(offset), id: \.self) { date in
+                                    Button {
+                                        selectedDate = date
+                                    } label: {
+                                        // Orange only for today; every other day is white (dark mode).
+                                        VStack(spacing: 2) {
+                                            Text(String(UntisFormat.weekdayShort.string(from: date).prefix(2)))
+                                                .font(.system(size: 13, weight: .semibold))
+                                            Text("\(UntisCalendar.calendar.component(.day, from: date))")
+                                                .font(.system(size: 17, weight: .bold))
+                                        }
+                                        .foregroundStyle(UntisCalendar.calendar.isDateInToday(date) ? UntisPalette.brand : UntisPalette.dateText)
+                                        .frame(width: dayWidth, height: 57)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .foregroundStyle(UntisCalendar.calendar.isDateInToday(date) ? UntisPalette.brand : UntisPalette.dateText)
-                                .frame(width: dayWidth, height: 57)
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .frame(width: dayWidth * CGFloat(max(dates.count, 1)))
                         }
                     }
-                    .id(dates.first)
-                    .transition(.asymmetric(
-                        insertion: .move(edge: slideDirection >= 0 ? .trailing : .leading),
-                        removal: .move(edge: slideDirection >= 0 ? .leading : .trailing)
-                    ))
+                    .offset(x: -dayWidth * CGFloat(max(dates.count, 1)) + dragX)
                 }
-                .frame(width: dayWidth * CGFloat(max(dates.count, 1)), height: 57)
+                .frame(width: dayWidth * CGFloat(max(dates.count, 1)), height: 57, alignment: .leading)
                 .clipped()
             }
             .background(UntisPalette.timetableBackground)
@@ -474,15 +489,10 @@ struct ContentView: View {
                 Rectangle().fill(UntisPalette.separator.opacity(0.65)).frame(height: 0.7)
             }
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 24)
-                    .onEnded { value in
-                        if value.translation.width < -40 {
-                            moveSelection(by: 1)
-                        } else if value.translation.width > 40 {
-                            moveSelection(by: -1)
-                        }
-                    }
+            .pagerSwipe(
+                dragX: $dragX,
+                pageWidth: dayWidth * CGFloat(max(dates.count, 1)),
+                onSwipe: { step in moveSelection(by: step) }
             )
         }
         .frame(height: 57)
@@ -506,7 +516,8 @@ struct ContentView: View {
             onTap: handleEntryTap,
             onSwipe: { step in moveSelection(by: step) },
             onRefresh: { await app.ensureLoaded(for: visibleDates, force: true) },
-            slideDirection: slideDirection
+            pageDates: { pageDates($0) },
+            dragX: $dragX
         )
         .overlay(alignment: .top) {
             if app.isLive && app.isLoading {
@@ -552,36 +563,35 @@ struct ContentView: View {
     }
 
     private var loadKey: String {
-        let weeks = visibleDates
+        let weeks = (visibleDates + pageDates(1) + pageDates(-1))
             .map { String(UntisCalendar.key(UntisCalendar.monday(of: $0))) }
             .joined(separator: ",")
         return "\(app.profile?.username ?? "demo")|\(app.element?.id ?? 0)|\(weeks)|\(refreshToken)"
     }
 
-    /// Moves one page forward (+1) or back (-1) and slides the days in that direction.
-    private func moveSelection(by step: Int) {
-        let target: Date
+    /// The dates of the page `offset` pages away from the current one (-1, 0, +1).
+    private func pageDates(_ offset: Int) -> [Date] {
+        if offset == 0 { return visibleDates }
         if displayMode == .week {
-            target = UntisCalendar.addingDays(selectedDate, 7 * step)
-        } else {
-            target = UntisCalendar.addingWeekdays(selectedDate, step * displayMode.numberOfDays)
+            let monday = UntisCalendar.addingDays(UntisCalendar.monday(of: selectedDate), 7 * offset)
+            return (0..<5).map { UntisCalendar.addingDays(monday, $0) }
         }
-
-        // Set the direction first so the outgoing days already know which way to leave.
-        slideDirection = step
-        DispatchQueue.main.async {
-            withAnimation(.easeInOut(duration: 0.28)) {
-                selectedDate = target
-            }
-        }
+        let first = UntisCalendar.addingWeekdays(selectedDate, offset * displayMode.numberOfDays)
+        return (0..<displayMode.numberOfDays).map { UntisCalendar.addingWeekdays(first, $0) }
     }
 
-    private func periodLabel(for entry: TimetableEntry) -> String {
-        let periods = activePeriods
-        guard entry.startRow < periods.count else { return "" }
-        let first = periods[entry.startRow].number
-        let last = periods[min(entry.endRow - 1, periods.count - 1)].number
-        return first == last ? "Period \(first)" : "Periods \(first)–\(last)"
+    /// Moves one page forward (+1) or back (-1). The pager has already animated the slide.
+    private func moveSelection(by step: Int) {
+        selectedDate = pageDates(step).first ?? selectedDate
+    }
+
+    /// Periods on the same day that overlap in time with `entry`; the detail page shows them as tabs.
+    private func parallelGroup(for entry: TimetableEntry) -> [TimetableEntry] {
+        let overlapping = entries(for: entry.date).filter {
+            !$0.isPlaceholder && !$0.isHidden && $0.startRow < entry.endRow && entry.startRow < $0.endRow
+        }
+        let sorted = overlapping.sorted { ($0.startRow, $0.id) < ($1.startRow, $1.id) }
+        return sorted.isEmpty ? [entry] : sorted
     }
 
     private func handleEntryTap(_ entry: TimetableEntry) {
@@ -605,7 +615,8 @@ struct ContentView: View {
         }
 
         guard !entry.isPlaceholder, !entry.isHidden else { return }
-        fullScreenPage = .lesson(entry, periodLabel: periodLabel(for: entry))
+        let group = parallelGroup(for: entry)
+        detailItem = DetailItem(group: group, selected: group.firstIndex(where: { $0.id == entry.id }) ?? 0)
     }
 }
 
@@ -699,6 +710,7 @@ private struct ProfileScreen: View {
     @ObservedObject var app: AppModel
     let onLogin: () -> Void
     let onAbout: () -> Void
+    let onOptions: () -> Void
 
     @State private var showLogoutConfirmation = false
 
@@ -737,6 +749,7 @@ private struct ProfileScreen: View {
                 .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
 
                 VStack(spacing: 0) {
+                    row(asset: "untis_ic_menu_info", title: "Options", action: onOptions)
                     row(asset: "untis_ic_about_info", title: "About", action: onAbout)
                 }
                 .padding(.horizontal, 17)

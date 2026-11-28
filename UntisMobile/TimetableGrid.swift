@@ -15,8 +15,10 @@ struct TimetableGridView: View {
     /// +1 = forward in time, -1 = backward.
     let onSwipe: (Int) -> Void
     let onRefresh: () async -> Void
-    /// Direction of the last swipe; decides which way the days slide in and out.
-    let slideDirection: Int
+    /// Dates of the previous (-1) and next (+1) page, so the pager can show them while dragging.
+    let pageDates: (Int) -> [Date]
+    /// Horizontal finger offset shared with the date strip.
+    @Binding var dragX: CGFloat
 
     @State private var pinchBase: CGFloat = 1
     @State private var isPinching = false
@@ -30,35 +32,24 @@ struct TimetableGridView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let dayWidth = max(40, (geometry.size.width - timeColumnWidth) / CGFloat(max(dates.count, 1)))
-            let daysWidth = dayWidth * CGFloat(max(dates.count, 1))
+            let count = CGFloat(max(dates.count, 1))
+            let dayWidth = max(40, (geometry.size.width - timeColumnWidth) / count)
+            let daysWidth = dayWidth * count
 
             ScrollView(.vertical, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 0) {
                     timeRail
 
-                    // The day columns slide out and in when swiping; the time rail stays put.
+                    // Pager: previous, current and next page side by side. The finger moves them,
+                    // like the Android pager; the time rail stays put.
                     ZStack(alignment: .topLeading) {
                         HStack(spacing: 0) {
-                            ForEach(dates, id: \.self) { date in
-                                DayColumnView(
-                                    entries: entriesFor(date),
-                                    rowCount: periods.count,
-                                    rowHeight: rowHeight,
-                                    width: dayWidth,
-                                    zoom: zoom,
-                                    showRooms: showRooms,
-                                    showSubjectColours: showSubjectColours,
-                                    onTap: onTap
-                                )
-                                .frame(width: dayWidth, height: totalHeight, alignment: .topLeading)
+                            ForEach([-1, 0, 1], id: \.self) { offset in
+                                daysRow(pageDates(offset), dayWidth: dayWidth)
+                                    .frame(width: daysWidth, height: totalHeight, alignment: .topLeading)
                             }
                         }
-                        .id(dates.first)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: slideDirection >= 0 ? .trailing : .leading),
-                            removal: .move(edge: slideDirection >= 0 ? .leading : .trailing)
-                        ))
+                        .offset(x: -daysWidth + dragX)
                     }
                     .frame(width: daysWidth, height: totalHeight, alignment: .topLeading)
                     .clipped()
@@ -68,9 +59,27 @@ struct TimetableGridView: View {
             }
             .refreshable { await onRefresh() }
             .simultaneousGesture(pinchGesture)
-            .simultaneousGesture(swipeGesture)
+            .pagerSwipe(dragX: $dragX, pageWidth: daysWidth, onSwipe: onSwipe)
         }
         .background(UntisPalette.timegridBackground)
+    }
+
+    private func daysRow(_ rowDates: [Date], dayWidth: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(rowDates, id: \.self) { date in
+                DayColumnView(
+                    entries: entriesFor(date),
+                    rowCount: periods.count,
+                    rowHeight: rowHeight,
+                    width: dayWidth,
+                    zoom: zoom,
+                    showRooms: showRooms,
+                    showSubjectColours: showSubjectColours,
+                    onTap: onTap
+                )
+                .frame(width: dayWidth, height: totalHeight, alignment: .topLeading)
+            }
+        }
     }
 
     private var timeRail: some View {
@@ -95,15 +104,60 @@ struct TimetableGridView: View {
                 isPinching = false
             }
     }
+}
 
-    private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 24)
-            .onEnded { value in
-                let horizontal = value.translation.width
-                let vertical = value.translation.height
-                guard abs(horizontal) > 70, abs(horizontal) > abs(vertical) * 1.6 else { return }
-                onSwipe(horizontal < 0 ? 1 : -1)
-            }
+// MARK: - Finger-following pager swipe (shared by the grid and the date strip)
+
+struct PagerSwipeModifier: ViewModifier {
+    @Binding var dragX: CGFloat
+    let pageWidth: CGFloat
+    let onSwipe: (Int) -> Void
+
+    @State private var isHorizontal: Bool?
+
+    func body(content: Content) -> some View {
+        content.simultaneousGesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { value in
+                    if isHorizontal == nil {
+                        isHorizontal = abs(value.translation.width) > abs(value.translation.height)
+                    }
+                    if isHorizontal == true { dragX = value.translation.width }
+                }
+                .onEnded { value in
+                    let horizontal = isHorizontal == true
+                    isHorizontal = nil
+                    guard horizontal else {
+                        dragX = 0
+                        return
+                    }
+
+                    let distance = value.translation.width
+                    let projected = value.predictedEndTranslation.width
+                    let commits = abs(distance) > pageWidth * 0.25 || abs(projected) > pageWidth * 0.6
+                    guard commits, pageWidth > 0 else {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { dragX = 0 }
+                        return
+                    }
+
+                    let step = distance < 0 ? 1 : -1
+                    withAnimation(.easeOut(duration: 0.2)) { dragX = CGFloat(-step) * pageWidth }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            onSwipe(step)
+                            dragX = 0
+                        }
+                    }
+                }
+        )
+    }
+}
+
+extension View {
+    func pagerSwipe(dragX: Binding<CGFloat>, pageWidth: CGFloat, onSwipe: @escaping (Int) -> Void) -> some View {
+        modifier(PagerSwipeModifier(dragX: dragX, pageWidth: pageWidth, onSwipe: onSwipe))
     }
 }
 
@@ -162,28 +216,22 @@ struct PeriodTimeCell: View {
     let period: PeriodDefinition
     let zoom: CGFloat
 
-    private var scale: CGFloat { min(max(zoom, 0.85), 1.4) }
+    private var scale: CGFloat { min(max(zoom, 0.9), 1.3) }
 
     var body: some View {
-        VStack(spacing: 3 * scale) {
-            Text("\(period.number).")
-                .font(.system(size: 10 * scale, weight: .semibold))
-                .foregroundStyle(UntisPalette.title)
+        // Start time at the top of the period, end time at the bottom.
+        VStack(spacing: 0) {
             Text(period.startTime)
-                .font(.system(size: 9 * scale, weight: .regular, design: .rounded))
-                .foregroundStyle(UntisPalette.subtitle)
-            Rectangle()
-                .fill(UntisPalette.separator)
-                .frame(width: 25, height: 0.6)
+            Spacer(minLength: 0)
             Text(period.endTime)
-                .font(.system(size: 9 * scale, weight: .regular, design: .rounded))
-                .foregroundStyle(UntisPalette.subtitle)
         }
+        .font(.system(size: 12.5 * scale, weight: .medium))
+        .foregroundStyle(UntisPalette.text)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(UntisPalette.timegridBackground)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(UntisPalette.gridLine).frame(height: 0.65)
-        }
     }
 }
 
@@ -236,19 +284,19 @@ struct LessonBlockView: View {
     }
 
     private var card: some View {
-        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         let accent = entry.status.accent
         let isNormal = entry.status == .normal
 
-        return VStack(alignment: .leading, spacing: 1 * scale) {
+        return VStack(alignment: .leading, spacing: 4 * scale) {
             teacherLine
             subjectLine
             if showsRoom { roomLine }
             Spacer(minLength: 0)
         }
-        .padding(.leading, isNormal ? 8 : 5)
-        .padding(.trailing, 4)
-        .padding(.vertical, 4)
+        .padding(.leading, 17)
+        .padding(.trailing, 6)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(entry.status.fill)
         .overlay {
@@ -259,11 +307,12 @@ struct LessonBlockView: View {
             }
         }
         .overlay(alignment: .leading) {
-            if isNormal {
-                Rectangle()
-                    .fill(showSubjectColours ? Color(hex: entry.colorHex).darker(by: 0.24) : UntisPalette.lessonBorder)
-                    .frame(width: 3)
-            }
+            // Inset rounded bar on the left edge, like the Untis app.
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .fill(isNormal ? UntisPalette.lessonBar : accent)
+                .frame(width: 4)
+                .padding(.vertical, 6)
+                .padding(.leading, 6)
         }
         .overlay(alignment: .topTrailing) {
             statusIcon
@@ -299,9 +348,9 @@ struct LessonBlockView: View {
     private var teacherLine: some View {
         HStack(spacing: 3) {
             Text(entry.teacher.isEmpty ? "—" : entry.teacher)
-                .font(.system(size: 10 * scale, weight: .semibold))
+                .font(.system(size: 15 * scale, weight: .bold))
                 .strikethrough(isCancelled)
-                .foregroundStyle(secondaryText)
+                .foregroundStyle(primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             if entry.status == .substitution, !entry.originalTeacher.isEmpty, entry.originalTeacher != entry.teacher {
@@ -317,7 +366,7 @@ struct LessonBlockView: View {
     private var subjectLine: some View {
         HStack(spacing: 3) {
             Text(entry.subject.isEmpty ? "—" : entry.subject)
-                .font(.system(size: 13 * scale, weight: .bold))
+                .font(.system(size: 15 * scale, weight: .regular))
                 .strikethrough(isCancelled)
                 .foregroundStyle(primaryText)
                 .lineLimit(1)
@@ -352,9 +401,9 @@ struct LessonBlockView: View {
             }
         } else {
             Text(entry.room)
-                .font(.system(size: 10 * scale, weight: .medium))
+                .font(.system(size: 15 * scale, weight: .regular))
                 .strikethrough(isCancelled)
-                .foregroundStyle(secondaryText)
+                .foregroundStyle(primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }

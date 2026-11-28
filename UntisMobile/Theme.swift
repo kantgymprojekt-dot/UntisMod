@@ -8,7 +8,7 @@ enum UntisPalette {
     static let navy = Color(hex: "#26396A")
     static let surface = adaptive(light: "#FFFFFF", dark: "#1C1C1E")
     static let timetableBackground = adaptive(light: "#F5F5F5", dark: "#000000")
-    static let timegridBackground = adaptive(light: "#FFFFFF", dark: "#161616")
+    static let timegridBackground = adaptive(light: "#FFFFFF", dark: "#1C1C1E")
     static let title = adaptive(light: "#414D55", dark: "#F3F5F7")
     static let subtitle = adaptive(light: "#67747E", dark: "#8A96A1")
     static let text = adaptive(light: "#8A96A1", dark: "#BFC8CF")
@@ -21,10 +21,12 @@ enum UntisPalette {
 
     // Untis dark-mode lesson cards are slate, not pastel subject-colour fills.
     // Subject colours remain as the narrow leading accent.
-    static let lessonBackground = adaptive(light: "#EEF1F3", dark: "#333E47")
-    static let lessonBorder = adaptive(light: "#D3D9DE", dark: "#414D55")
-    static let lessonTitle = adaptive(light: "#414D55", dark: "#D5DADF")
-    static let lessonSubtitle = adaptive(light: "#687680", dark: "#C2CAD0")
+    static let lessonBackground = adaptive(light: "#EEF1F3", dark: "#62707E")
+    static let lessonBorder = adaptive(light: "#D3D9DE", dark: "#56636F")
+    static let lessonBar = adaptive(light: "#8A96A1", dark: "#B7C1CA")
+    static let tabBarBackground = adaptive(light: "#F2F2F7", dark: "#323C46")
+    static let lessonTitle = adaptive(light: "#414D55", dark: "#FFFFFF")
+    static let lessonSubtitle = adaptive(light: "#687680", dark: "#FFFFFF")
 
     static let cancelledBackground = adaptive(light: "#FFF3F3", dark: "#81002E")
     static let cancelledBorder = adaptive(light: "#DF0047", dark: "#F03164")
@@ -151,6 +153,7 @@ enum UntisFormat {
     static let monthShort = make("MMM")
     static let dayMonth = make("d MMM")
     static let fullDate = make("EEEE, d MMMM yyyy")
+    static let detailDate = make("EEE | dd.MM.yy")
 
     private static func make(_ format: String) -> DateFormatter {
         let formatter = DateFormatter()
@@ -177,6 +180,19 @@ struct UntisLabel: View {
             Text(title)
         } icon: {
             Image(icon)
+        }
+    }
+}
+
+
+extension View {
+    /// Keeps a sheet opaque (no system glass) where the OS allows it.
+    @ViewBuilder
+    func opaqueSheetBackground(_ color: Color) -> some View {
+        if #available(iOS 16.4, *) {
+            self.presentationBackground(color)
+        } else {
+            self
         }
     }
 }
