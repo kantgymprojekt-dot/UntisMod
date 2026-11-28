@@ -587,11 +587,17 @@ struct PositionedEntry: Identifiable {
     let entry: TimetableEntry
     let column: Int
     let columns: Int
+    /// Leading edge and width as fractions (0...1) of the day column.
+    var x: Double = 0
+    var width: Double = 1
 
     var id: String { entry.id }
 }
 
 enum EntryLayout {
+    /// Untis-style side-by-side layout. Overlapping lessons get equal sub-columns; each lesson then
+    /// widens right over sub-columns nobody else uses at that time, and lessons with the same period
+    /// range that sit next to each other share their combined width equally.
     static func position(_ entries: [TimetableEntry]) -> [PositionedEntry] {
         let sorted = entries.sorted { ($0.startRow, -$0.span) < ($1.startRow, -$1.span) }
 
@@ -602,8 +608,57 @@ enum EntryLayout {
 
         func flush() {
             let count = max(columnEnds.count, 1)
-            for item in cluster {
-                output.append(PositionedEntry(entry: item.entry, column: item.column, columns: count))
+
+            // 1. Widen every entry over free sub-columns to its right.
+            let ends: [Int] = cluster.map { item in
+                var end = item.column + 1
+                while end < count {
+                    let blocked = cluster.contains { other in
+                        other.column == end
+                            && other.entry.startRow < item.entry.endRow
+                            && item.entry.startRow < other.entry.endRow
+                    }
+                    if blocked { break }
+                    end += 1
+                }
+                return end
+            }
+
+            // 2. Entries with the same rows that touch side by side share their combined width.
+            var starts: [Double] = cluster.map { Double($0.column) }
+            var widths: [Double] = cluster.indices.map { Double(ends[$0] - cluster[$0].column) }
+            let groups = Dictionary(grouping: cluster.indices) { "\(cluster[$0].entry.startRow)-\(cluster[$0].entry.span)" }
+            for (_, members) in groups where members.count > 1 {
+                let ordered = members.sorted { cluster[$0].column < cluster[$1].column }
+                var run: [Int] = []
+                func shareRun() {
+                    guard run.count > 1, let first = run.first, let last = run.last else { return }
+                    let left = Double(cluster[first].column)
+                    let share = (Double(ends[last]) - left) / Double(run.count)
+                    for (offset, index) in run.enumerated() {
+                        starts[index] = left + share * Double(offset)
+                        widths[index] = share
+                    }
+                }
+                for index in ordered {
+                    if let previous = run.last, ends[previous] == cluster[index].column {
+                        run.append(index)
+                    } else {
+                        shareRun()
+                        run = [index]
+                    }
+                }
+                shareRun()
+            }
+
+            for (index, item) in cluster.enumerated() {
+                output.append(PositionedEntry(
+                    entry: item.entry,
+                    column: item.column,
+                    columns: count,
+                    x: starts[index] / Double(count),
+                    width: widths[index] / Double(count)
+                ))
             }
             cluster.removeAll()
             columnEnds.removeAll()
@@ -624,5 +679,66 @@ enum EntryLayout {
         }
         flush()
         return output
+    }
+}
+
+// MARK: - Time-proportional vertical layout (like Untis: breaks show as gaps)
+
+struct TimeAxis {
+    struct Row {
+        let top: Double
+        let bottom: Double
+        let startMinute: Double
+        let endMinute: Double
+
+        var height: Double { bottom - top }
+    }
+
+    let rows: [Row]
+    let totalHeight: Double
+    private let firstMinute: Double
+    private let lastMinute: Double
+    private let pointsPerMinute: Double
+
+    init(periods: [PeriodDefinition], pointsPerMinute: Double) {
+        self.pointsPerMinute = pointsPerMinute
+
+        // Sanitise: periods never run backwards and always have a positive length.
+        var spans: [(start: Double, end: Double)] = []
+        var previousEnd: Double?
+        for period in periods {
+            var start = Double(UntisCalendar.minutes(fromClock: period.startTime))
+            if let previousEnd, start < previousEnd { start = previousEnd }
+            var end = Double(UntisCalendar.minutes(fromClock: period.endTime))
+            if end <= start { end = start + 45 }
+            spans.append((start, end))
+            previousEnd = end
+        }
+
+        let origin = spans.first?.start ?? 0
+        rows = spans.map { span in
+            Row(
+                top: (span.start - origin) * pointsPerMinute,
+                bottom: (span.end - origin) * pointsPerMinute,
+                startMinute: span.start,
+                endMinute: span.end
+            )
+        }
+        firstMinute = origin
+        lastMinute = spans.last?.end ?? origin
+        totalHeight = (lastMinute - origin) * pointsPerMinute
+    }
+
+    /// Vertical offset for a time of day in minutes since midnight; nil outside the school day.
+    func y(atMinute minute: Double) -> Double? {
+        guard !rows.isEmpty, minute >= firstMinute, minute <= lastMinute else { return nil }
+        return (minute - firstMinute) * pointsPerMinute
+    }
+
+    /// Top and bottom of a block that covers rows `startRow ..< startRow + span`, or nil if out of range.
+    func frame(startRow: Int, span: Int) -> (top: Double, bottom: Double)? {
+        let last = startRow + max(span, 1) - 1
+        guard startRow >= 0, last < rows.count else { return nil }
+        return (rows[startRow].top, rows[last].bottom)
     }
 }

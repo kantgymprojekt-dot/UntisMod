@@ -37,15 +37,18 @@ Icons (`Assets.xcassets/untis_ic_*`, converted from the 6.8.3 vector drawables t
 - The timetable itself is loaded like the official app does it, from the REST view API (`/WebUntis/api/rest/view/v1/timetable/entries`), which includes teacher names and exam periods. If a school blocks it, the app falls back to the JSON-RPC `getTimetable`.
 - The password is stored in the iOS keychain, never in `UserDefaults`. If the Untis session expires, the app signs in again once and retries.
 - The title in the timetable header opens the class picker; **My timetable** returns to the logged-in account. If a school does not allow students to call `getKlassen`, the picker shows the server's error and **My timetable** still works.
-- Edit Mode (unlocked with the edit code) also works on the school timetable as **local test changes**: they are stored per timetable on this device only, survive a restart, show a "Local test changes" bar with a Remove button, and never change anything on the school's server.
+- Edit Mode (unlocked with the edit code) also works on the school timetable as **local test changes**: they are stored per timetable on this device only, survive a restart, and never change anything on the school's server. No banner is shown; while changes exist, the ⋮ menu has **Revert all** to remove them.
 
 ## Timetable behaviour
 
 - **Swipe** left or right to move by one page: one school day in Day view, the shown number of days in 2/3 Days, one week in Week view. Weekends are skipped. Pull down to refresh.
 - **Pinch** to zoom (70 % – 300 %). The zoom level is saved. The menu also has Zoom in / out / Reset.
-- **Badges** show, top to bottom, teacher, subject and room. A single period only shows its room once zoomed in (`LessonBlockView.roomZoomThreshold`, 1.3×). Double periods (adjacent identical periods are merged) always show the room.
+- The grid is **time-proportional** like Untis (1.4 pt per minute at 100 %), so breaks show as gaps. Start times sit at the top of each period and end times at the bottom.
+- **Cards** show, top to bottom, teacher, subject and room. Text scales with card width, height and zoom (8–20 pt); when space runs out the room drops first, then the teacher (`CardMetrics`). Single periods get the Untis **⋮** badge, lessons with notes an **i** badge. Double periods (adjacent identical periods are merged) get no ⋮.
+- **Subject colours** (on by default, Options → Show subject colours) colour the card's left bar, and the card background in light mode.
+- A **red line** marks the current time in today's column.
 - **Cancelled** lessons get a red outline, a hatch pattern and strikethrough. **Exams** get a brown/amber outline with the exam icon. **Changes** (substitution, room change) get a green outline with the original value struck through.
-- Lessons that run in parallel in the same period are shown side by side.
+- Lessons that run in parallel are shown side by side in equal sub-columns; a lesson widens into space no other lesson uses at that time (`EntryLayout`).
 
 ## What is implemented (original offline prototype)
 

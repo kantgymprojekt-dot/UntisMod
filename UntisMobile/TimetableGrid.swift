@@ -25,36 +25,46 @@ struct TimetableGridView: View {
 
     static let minZoom: CGFloat = 0.7
     static let maxZoom: CGFloat = 3.0
-    private let baseRowHeight: CGFloat = 58
+    /// Vertical scale at zoom 1: a 45-minute period is 63 pt, like the Untis app. Breaks show as gaps.
+    static let pointsPerMinute: CGFloat = 1.4
+    /// Space above the first period and below the last one (the tab bar inset comes from the safe area).
+    private static let topInset: CGFloat = 8
+    private static let bottomInset: CGFloat = 20
 
-    private var rowHeight: CGFloat { baseRowHeight * zoom }
-    private var totalHeight: CGFloat { rowHeight * CGFloat(periods.count) }
+    private var axis: TimeAxis {
+        TimeAxis(periods: periods, pointsPerMinute: Double(Self.pointsPerMinute * zoom))
+    }
 
     var body: some View {
         GeometryReader { geometry in
+            let axis = self.axis
+            let gridHeight = CGFloat(axis.totalHeight)
             let count = CGFloat(max(dates.count, 1))
             let dayWidth = max(40, (geometry.size.width - timeColumnWidth) / count)
             let daysWidth = dayWidth * count
 
             ScrollView(.vertical, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 0) {
-                    timeRail
+                    timeRail(axis)
+                        .frame(width: timeColumnWidth, height: gridHeight, alignment: .topLeading)
 
                     // Pager: previous, current and next page side by side. The finger moves them,
                     // like the Android pager; the time rail stays put.
                     ZStack(alignment: .topLeading) {
                         HStack(spacing: 0) {
                             ForEach([-1, 0, 1], id: \.self) { offset in
-                                daysRow(pageDates(offset), dayWidth: dayWidth)
-                                    .frame(width: daysWidth, height: totalHeight, alignment: .topLeading)
+                                daysRow(pageDates(offset), dayWidth: dayWidth, axis: axis)
+                                    .frame(width: daysWidth, height: gridHeight, alignment: .topLeading)
                             }
                         }
                         .offset(x: -daysWidth + dragX)
                     }
-                    .frame(width: daysWidth, height: totalHeight, alignment: .topLeading)
+                    .frame(width: daysWidth, height: gridHeight, alignment: .topLeading)
                     .clipped()
                 }
-                .frame(height: totalHeight, alignment: .top)
+                .frame(height: gridHeight, alignment: .top)
+                .padding(.top, Self.topInset)
+                .padding(.bottom, Self.bottomInset)
                 .background(UntisPalette.timegridBackground)
             }
             .refreshable { await onRefresh() }
@@ -64,29 +74,32 @@ struct TimetableGridView: View {
         .background(UntisPalette.timegridBackground)
     }
 
-    private func daysRow(_ rowDates: [Date], dayWidth: CGFloat) -> some View {
+    private func daysRow(_ rowDates: [Date], dayWidth: CGFloat, axis: TimeAxis) -> some View {
         HStack(spacing: 0) {
             ForEach(rowDates, id: \.self) { date in
                 DayColumnView(
+                    date: date,
                     entries: entriesFor(date),
-                    rowCount: periods.count,
-                    rowHeight: rowHeight,
+                    axis: axis,
                     width: dayWidth,
                     zoom: zoom,
                     showRooms: showRooms,
                     showSubjectColours: showSubjectColours,
                     onTap: onTap
                 )
-                .frame(width: dayWidth, height: totalHeight, alignment: .topLeading)
+                .frame(width: dayWidth, height: CGFloat(axis.totalHeight), alignment: .topLeading)
             }
         }
     }
 
-    private var timeRail: some View {
-        VStack(spacing: 0) {
-            ForEach(periods) { period in
-                PeriodTimeCell(period: period, zoom: zoom)
-                    .frame(width: timeColumnWidth, height: rowHeight)
+    /// Start time at the top of each period, end time at its bottom, on the same scale as the cards.
+    private func timeRail(_ axis: TimeAxis) -> some View {
+        ZStack(alignment: .topLeading) {
+            // TimeAxis builds exactly one row per period, in order.
+            ForEach(Array(axis.rows.enumerated()), id: \.offset) { index, row in
+                PeriodTimeCell(period: periods[index], height: CGFloat(row.height), zoom: zoom)
+                    .frame(width: timeColumnWidth, height: CGFloat(row.height), alignment: .topLeading)
+                    .offset(y: CGFloat(row.top))
             }
         }
     }
@@ -164,50 +177,90 @@ extension View {
 // MARK: - One day column
 
 private struct DayColumnView: View {
+    let date: Date
     let entries: [TimetableEntry]
-    let rowCount: Int
-    let rowHeight: CGFloat
+    let axis: TimeAxis
     let width: CGFloat
     let zoom: CGFloat
     let showRooms: Bool
     let showSubjectColours: Bool
     let onTap: (TimetableEntry) -> Void
 
+    /// Gap between side-by-side cards; each card is inset by half of it, so neighbouring days get the same gap.
+    static let horizontalGap: CGFloat = 3
+    /// Inset at the top and bottom of every card, inside its period range.
+    static let verticalInset: CGFloat = 1.5
+
     var body: some View {
         let positioned = EntryLayout.position(entries)
+        let gap = Self.horizontalGap
+        let inset = Self.verticalInset
 
         ZStack(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                ForEach(0..<rowCount, id: \.self) { _ in
-                    Color.clear
-                        .frame(height: rowHeight)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(UntisPalette.gridLine).frame(height: 0.65)
-                        }
-                }
+            // Hairline at the start of every period after the first.
+            ForEach(Array(axis.rows.enumerated()).dropFirst(), id: \.offset) { _, row in
+                Rectangle()
+                    .fill(UntisPalette.gridLine)
+                    .frame(width: width, height: 0.65)
+                    .offset(y: CGFloat(row.top))
             }
 
             ForEach(positioned) { item in
-                let columnWidth = width / CGFloat(max(item.columns, 1))
-                let blockHeight = rowHeight * CGFloat(item.entry.span)
+                if let range = axis.frame(startRow: item.entry.startRow, span: item.entry.span) {
+                    let cardWidth = max(1, CGFloat(item.width) * width - gap)
+                    let cardHeight = max(1, CGFloat(range.bottom - range.top) - inset * 2)
 
-                LessonBlockView(
-                    entry: item.entry,
-                    size: CGSize(width: columnWidth, height: blockHeight),
-                    zoom: zoom,
-                    showRooms: showRooms,
-                    showSubjectColours: showSubjectColours
-                )
-                .frame(width: columnWidth, height: blockHeight)
-                .contentShape(Rectangle())
-                .onTapGesture { onTap(item.entry) }
-                .offset(x: columnWidth * CGFloat(item.column), y: rowHeight * CGFloat(item.entry.startRow))
+                    LessonBlockView(
+                        entry: item.entry,
+                        size: CGSize(width: cardWidth, height: cardHeight),
+                        zoom: zoom,
+                        showRooms: showRooms,
+                        showSubjectColours: showSubjectColours
+                    )
+                    .frame(width: cardWidth, height: cardHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onTap(item.entry) }
+                    .offset(x: CGFloat(item.x) * width + gap / 2, y: CGFloat(range.top) + inset)
+                }
+            }
+
+            if UntisCalendar.calendar.isDateInToday(date) {
+                CurrentTimeLine(axis: axis, width: width)
             }
         }
-        .frame(width: width, alignment: .topLeading)
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(UntisPalette.gridLine).frame(width: 0.65)
+        .frame(width: width, height: CGFloat(axis.totalHeight), alignment: .topLeading)
+    }
+}
+
+// MARK: - Red line at the current time (today only)
+
+private struct CurrentTimeLine: View {
+    let axis: TimeAxis
+    let width: CGFloat
+
+    private static let dotSize: CGFloat = 8
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let parts = UntisCalendar.calendar.dateComponents([.hour, .minute, .second], from: context.date)
+            let minute = Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + Double(parts.second ?? 0) / 60
+
+            if let y = axis.y(atMinute: minute) {
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(UntisPalette.nowLine)
+                        .frame(width: width, height: 1.5)
+                    Circle()
+                        .fill(UntisPalette.nowLine)
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                }
+                .frame(width: width, height: Self.dotSize, alignment: .leading)
+                .offset(y: CGFloat(y) - Self.dotSize / 2)
+            }
         }
+        // Drawn above the cards, but taps go through to the lesson underneath.
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -215,54 +268,124 @@ private struct DayColumnView: View {
 
 struct PeriodTimeCell: View {
     let period: PeriodDefinition
+    /// Height of the period on screen.
+    let height: CGFloat
     let zoom: CGFloat
 
-    private var scale: CGFloat { min(max(zoom, 0.9), 1.3) }
+    private var fontSize: CGFloat { 12.5 * min(max(zoom, 0.9), 1.25) }
+    private var labelHeight: CGFloat { ceil(fontSize * 1.25) }
 
     var body: some View {
-        // Start time at the top of the period, end time at the bottom.
-        VStack(spacing: 0) {
-            Text(period.startTime)
+        // Start time at the top of the period, end time at the bottom. Short periods show only the start.
+        let showsEnd = height >= labelHeight * 2 + 2
+
+        VStack(alignment: .leading, spacing: 0) {
+            label(period.startTime)
             Spacer(minLength: 0)
-            Text(period.endTime)
+            if showsEnd { label(period.endTime) }
         }
-        .font(.system(size: 12.5 * scale, weight: .medium))
-        .foregroundStyle(UntisPalette.text)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(UntisPalette.timegridBackground)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: fontSize, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(UntisPalette.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(height: labelHeight)
+            .padding(.leading, 4)
     }
 }
 
 // MARK: - Lesson badge
 
-/// Badge layout, top to bottom: teacher, subject, room.
-/// - A single period shows the room only once the grid is zoomed in far enough for the text to fit.
-/// - A double (or longer) period always shows the room, at any zoom level.
+/// Font size and number of text lines for a lesson card of a given size.
+/// The font follows width and zoom (8–20 pt); when the lines do not fit the height, it shrinks a little
+/// and then lines drop out (room first, then teacher). The subject always stays.
+struct CardMetrics {
+    static let lineFactor: CGFloat = 1.2
+    static let verticalPadding: CGFloat = 4
+    static let minFont: CGFloat = 8
+    static let maxFont: CGFloat = 20
+
+    let fontSize: CGFloat
+    let lines: Int
+
+    init(size: CGSize, zoom: CGFloat, wantedLines: Int) {
+        let zoomScale = min(max(zoom, 0.85), 1.4)
+        // 1 in a wide column, down to 0.62 in a narrow one (week view, parallel lessons).
+        let widthScale = min(1, max(0.62, (size.width - 20) / 64))
+        let base = min(Self.maxFont, max(Self.minFont, 15 * zoomScale * widthScale))
+        let available = max(0, size.height - Self.verticalPadding * 2)
+
+        var chosenFont = base
+        var chosenLines = 1
+        for count in stride(from: max(1, wantedLines), through: 1, by: -1) {
+            let fitting = available / (CGFloat(count) * Self.lineFactor)
+            if count == 1 || fitting >= max(Self.minFont, base * 0.82) {
+                chosenFont = min(base, fitting)
+                chosenLines = count
+                break
+            }
+        }
+        fontSize = min(Self.maxFont, max(Self.minFont, chosenFont))
+        lines = chosenLines
+    }
+}
+
+/// Card layout, top to bottom: teacher, subject, room. Single periods get the Untis "⋮" badge,
+/// lessons with notes the "i" badge.
 struct LessonBlockView: View {
     let entry: TimetableEntry
-    /// Size of the badge on screen; text shrinks in narrow columns and lines drop out when they do not fit.
+    /// Size of the card on screen; text shrinks in narrow columns and lines drop out when they do not fit.
     let size: CGSize
     let zoom: CGFloat
     let showRooms: Bool
     let showSubjectColours: Bool
 
-    /// Single periods reveal the room from this zoom level on.
-    static let roomZoomThreshold: CGFloat = 1.3
-
     private var zoomScale: CGFloat { min(max(zoom, 0.85), 1.6) }
-    /// 1 in a wide column, down to 0.6 in a narrow one (week view).
-    private var widthScale: CGFloat { min(1, max(0.6, (size.width - 26) / 72)) }
-    private var fontSize: CGFloat { 14 * zoomScale * widthScale }
-    private var lineHeight: CGFloat { fontSize * 1.22 }
-    private var fittingLines: Int { max(1, Int((size.height - 14) / lineHeight)) }
     private var isCancelled: Bool { entry.status == .cancelled }
+    private var isNormal: Bool { entry.status == .normal }
+    private var isNarrow: Bool { size.width < 60 }
 
-    private var showsRoom: Bool {
-        guard showRooms, !entry.room.isEmpty, fittingLines >= 3 else { return false }
-        return entry.span >= 2 || zoom >= Self.roomZoomThreshold
+    private var hasTeacher: Bool { !entry.teacher.isEmpty }
+    private var hasRoom: Bool { showRooms && !entry.room.isEmpty }
+    private var metrics: CardMetrics {
+        CardMetrics(size: size, zoom: zoom, wantedLines: 1 + (hasTeacher ? 1 : 0) + (hasRoom ? 1 : 0))
+    }
+    private var fontSize: CGFloat { metrics.fontSize }
+    private var lineHeight: CGFloat { fontSize * CardMetrics.lineFactor }
+    /// Never shrink a line below 8 pt; past that it is truncated with "…".
+    private var minScale: CGFloat { min(1, max(0.6, CardMetrics.minFont / fontSize)) }
+
+    /// Struck-through original teacher / subject / room next to a change; kept readable.
+    private var strikeFontSize: CGFloat { max(CardMetrics.minFont, fontSize * 0.6) }
+
+    private var showsMore: Bool { entry.span == 1 }
+    private var showsInfo: Bool { !entry.infoText.isEmpty }
+    private var badgeSize: CGFloat { min(15, max(9, fontSize * 0.85)) }
+    private static let badgeSpacing: CGFloat = 3
+    private static let badgeInset: CGFloat = 4
+    /// Space the last text line leaves free for the badges in the bottom-right corner.
+    private var badgeReserve: CGFloat {
+        let count = (showsMore ? 1 : 0) + (showsInfo ? 1 : 0)
+        guard count > 0 else { return 0 }
+        return CGFloat(count) * badgeSize + CGFloat(count - 1) * Self.badgeSpacing + Self.badgeInset
+    }
+
+    private var barInset: CGFloat { isNarrow ? 3 : 5 }
+    private var barWidth: CGFloat { isNarrow ? 3 : 3.5 }
+    private var textLeading: CGFloat { barInset + barWidth + (isNarrow ? 3 : 5) }
+
+    private var cardFill: Color {
+        isNormal && showSubjectColours ? SubjectColour.fill(entry.colorHex) : entry.status.fill
+    }
+
+    private var barColour: Color {
+        guard isNormal else { return entry.status.accent }
+        return showSubjectColours ? SubjectColour.bar(entry.colorHex) : UntisPalette.lessonBar
     }
 
     private var primaryText: Color {
@@ -292,22 +415,30 @@ struct LessonBlockView: View {
     }
 
     private var card: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         let accent = entry.status.accent
-        let isNormal = entry.status == .normal
+        let lines = metrics.lines
+        // Top to bottom: teacher, subject, room. With little space the room drops first, then the teacher.
+        let showsTeacher = hasTeacher && lines >= 2
+        let showsRoom = hasRoom && lines >= (showsTeacher ? 3 : 2)
 
         return VStack(alignment: .leading, spacing: 0) {
-            // Top to bottom: teacher, subject, room. With little space the subject stays and the rest drops out.
-            if fittingLines >= 2, !entry.teacher.isEmpty { teacherLine }
+            if showsTeacher { teacherLine.frame(height: lineHeight) }
             subjectLine
-            if showsRoom { roomLine }
+                .frame(height: lineHeight)
+                .padding(.trailing, showsRoom ? 0 : badgeReserve)
+            if showsRoom {
+                roomLine
+                    .frame(height: lineHeight)
+                    .padding(.trailing, badgeReserve)
+            }
             Spacer(minLength: 0)
         }
-        .padding(.leading, 11 + 6 * widthScale)
-        .padding(.trailing, 5)
-        .padding(.vertical, 8)
+        .padding(.leading, textLeading)
+        .padding(.trailing, 3)
+        .padding(.vertical, CardMetrics.verticalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(entry.status.fill)
+        .background(cardFill)
         .overlay {
             if isCancelled {
                 DiagonalHatch(spacing: 7)
@@ -317,32 +448,44 @@ struct LessonBlockView: View {
         }
         .overlay(alignment: .leading) {
             // Inset rounded bar on the left edge, like the Untis app.
-            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                .fill(isNormal ? UntisPalette.lessonBar : accent)
-                .frame(width: 4)
-                .padding(.vertical, 6)
-                .padding(.leading, 6)
+            RoundedRectangle(cornerRadius: barWidth / 2, style: .continuous)
+                .fill(barColour)
+                .frame(width: barWidth)
+                .padding(.vertical, 4)
+                .padding(.leading, barInset)
         }
         .overlay(alignment: .topTrailing) {
             statusIcon
         }
         .overlay(alignment: .bottomTrailing) {
-            // Small "i" badge when the period has notes.
-            if !entry.infoText.isEmpty, entry.status == .normal, size.height >= lineHeight * 3 {
-                UntisIcon(asset: "untis_ic_info_filled", symbol: "info.circle.fill")
-                    .foregroundStyle(Color.white.opacity(0.85))
-                    .frame(width: 14, height: 14)
-                    .padding(4)
-                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .padding(4)
-            }
+            badges
         }
         .clipShape(shape)
         .overlay {
             // Exams, cancellations and changes get a clear outline; regular lessons a hairline.
             shape.strokeBorder(isNormal ? UntisPalette.lessonBorder : accent, lineWidth: isNormal ? 0.65 : 1.6)
         }
-        .padding(1)
+    }
+
+    /// Bottom-right corner: "i" when the lesson has notes, "⋮" on every single period.
+    @ViewBuilder
+    private var badges: some View {
+        if showsInfo || showsMore {
+            HStack(spacing: Self.badgeSpacing) {
+                if showsInfo { badge(asset: "untis_ic_info_filled", symbol: "info.circle.fill") }
+                if showsMore { badge(asset: "untis_ic_more_vert", symbol: "ellipsis") }
+            }
+            .padding(.trailing, Self.badgeInset)
+            .padding(.bottom, Self.badgeInset)
+        }
+    }
+
+    private func badge(asset: String, symbol: String) -> some View {
+        UntisIcon(asset: asset, symbol: symbol)
+            .foregroundStyle(Color.white.opacity(0.9))
+            .frame(width: badgeSize * 0.66, height: badgeSize * 0.66)
+            .frame(width: badgeSize, height: badgeSize)
+            .background(UntisPalette.badgeBackground.opacity(0.4), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
     }
 
     @ViewBuilder
@@ -372,10 +515,11 @@ struct LessonBlockView: View {
                 .strikethrough(isCancelled)
                 .foregroundStyle(primaryText)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(minScale)
+                .layoutPriority(1)
             if entry.status == .substitution, !entry.originalTeacher.isEmpty, entry.originalTeacher != entry.teacher {
                 Text(entry.originalTeacher)
-                    .font(.system(size: fontSize * 0.55, weight: .regular))
+                    .font(.system(size: strikeFontSize, weight: .regular))
                     .strikethrough()
                     .foregroundStyle(secondaryText.opacity(0.7))
                     .lineLimit(1)
@@ -390,10 +534,11 @@ struct LessonBlockView: View {
                 .strikethrough(isCancelled)
                 .foregroundStyle(primaryText)
                 .lineLimit(1)
-                .minimumScaleFactor(0.55)
+                .minimumScaleFactor(minScale)
+                .layoutPriority(1)
             if entry.status == .substitution, !entry.originalSubject.isEmpty, entry.originalSubject != entry.subject {
                 Text(entry.originalSubject)
-                    .font(.system(size: fontSize * 0.55, weight: .regular))
+                    .font(.system(size: strikeFontSize, weight: .regular))
                     .strikethrough()
                     .foregroundStyle(secondaryText.opacity(0.7))
                     .lineLimit(1)
@@ -409,11 +554,13 @@ struct LessonBlockView: View {
                     .font(.system(size: fontSize * 0.85, weight: .bold))
                     .foregroundStyle(Color.black.opacity(0.88))
                     .lineLimit(1)
+                    .minimumScaleFactor(minScale)
                     .padding(.horizontal, 3)
                     .background(UntisPalette.changeBorder, in: RoundedRectangle(cornerRadius: 2))
+                    .layoutPriority(1)
                 if !entry.originalRoom.isEmpty, entry.originalRoom != entry.room {
                     Text(entry.originalRoom)
-                        .font(.system(size: fontSize * 0.55, weight: .regular))
+                        .font(.system(size: strikeFontSize, weight: .regular))
                         .strikethrough()
                         .foregroundStyle(secondaryText.opacity(0.7))
                         .lineLimit(1)
@@ -425,7 +572,7 @@ struct LessonBlockView: View {
                 .strikethrough(isCancelled)
                 .foregroundStyle(primaryText)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(minScale)
         }
     }
 }
@@ -466,7 +613,6 @@ struct EmptySlotView: View {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .stroke(UntisPalette.brand.opacity(0.22), style: StrokeStyle(lineWidth: 0.8, dash: [3, 2]))
         }
-        .padding(1.5)
     }
 }
 
@@ -487,6 +633,5 @@ struct HiddenSlotView: View {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .stroke(UntisPalette.separator, style: StrokeStyle(lineWidth: 0.8, dash: [2, 2]))
         }
-        .padding(1.5)
     }
 }

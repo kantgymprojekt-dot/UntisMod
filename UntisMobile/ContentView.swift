@@ -172,11 +172,11 @@ struct ContentView: View {
             Button("Cancel", role: .cancel) { }
         }
         .confirmationDialog(
-            "Remove all local test changes from this timetable?",
+            "Revert all local changes to this timetable?",
             isPresented: $showClearConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Remove changes", role: .destructive) {
+            Button("Revert all", role: .destructive) {
                 if let scope = overrideScope { overrides.clear(scope: scope) }
             }
             Button("Cancel", role: .cancel) { }
@@ -228,7 +228,6 @@ struct ContentView: View {
     private var timetableContent: some View {
         if isEditMode { editModeBanner }
         if app.isLive, let message = app.errorMessage { errorBanner(message) }
-        if let scope = overrideScope, overrides.hasOverrides(scope: scope) { localChangesBanner }
         dateStrip
         timetableBody
     }
@@ -385,6 +384,11 @@ struct ContentView: View {
                 UntisLabel("Help", icon: "untis_ic_help")
             }
 
+            if hasLocalChanges {
+                Divider()
+                Button("Revert all", role: .destructive) { showClearConfirmation = true }
+            }
+
             if !app.isLive {
                 Divider()
                 Button("Reset to default", role: .destructive) { showResetConfirmation = true }
@@ -396,29 +400,6 @@ struct ContentView: View {
                 .frame(width: 30, height: 38)
         }
         .accessibilityLabel("More")
-    }
-
-    private var localChangesBanner: some View {
-        HStack(spacing: 8) {
-            UntisIcon(asset: "untis_ic_edit", symbol: "pencil")
-                .foregroundStyle(UntisPalette.brand)
-                .frame(width: 15, height: 15)
-            Text("Local test changes – only on this device")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(UntisPalette.title)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Spacer(minLength: 4)
-            Button("Remove") { showClearConfirmation = true }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(UntisPalette.brand)
-        }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9)
-        .background(UntisPalette.brand.opacity(0.08))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(UntisPalette.separator).frame(height: 0.6)
-        }
     }
 
     private var editModeBanner: some View {
@@ -487,8 +468,9 @@ struct ContentView: View {
                         .font(.system(size: 13, weight: .semibold))
                 }
                 .foregroundStyle(UntisPalette.text)
-                .frame(width: timeColumnWidth, height: 57, alignment: .leading)
+                // Padding inside the rail width, so the day labels sit exactly above the grid columns.
                 .padding(.leading, 4)
+                .frame(width: timeColumnWidth, height: 57, alignment: .leading)
 
                 ZStack(alignment: .leading) {
                     HStack(spacing: 0) {
@@ -571,6 +553,12 @@ struct ContentView: View {
     private var overrideScope: String? {
         guard let profile = app.profile, let element = app.element else { return nil }
         return "\(profile.server)|\(profile.school)|\(element.type)-\(element.id)"
+    }
+
+    /// True when the current timetable has local test changes that "Revert all" can remove.
+    private var hasLocalChanges: Bool {
+        guard let scope = overrideScope else { return false }
+        return overrides.hasOverrides(scope: scope)
     }
 
     private func saveLesson(_ lesson: Lesson) {
