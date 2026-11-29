@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Grid with pinch-to-zoom and horizontal swiping
 
@@ -17,15 +18,15 @@ struct TimetableGridView: View {
     let onRefresh: () async -> Void
     /// Dates of the previous (-1) and next (+1) page, so the pager can show them while dragging.
     let pageDates: (Int) -> [Date]
-    /// Horizontal finger offset shared with the date strip.
-    @Binding var dragX: CGFloat
+    /// Identity of the current page; a change re-centres the pager.
+    let pageKey: AnyHashable
+    /// Keeps the grid and the date strip moving together.
+    let pagerLink: PagerLink
     /// Decides when a card shows its classes as an extra line.
     var classLine = ClassLineRule()
 
     @State private var pinchBase: CGFloat = 1
     @State private var isPinching = false
-    /// A horizontal page swipe is in progress: vertical scrolling is locked until the finger lifts.
-    @State private var isPaging = false
 
     static let minZoom: CGFloat = 0.7
     static let maxZoom: CGFloat = 3.0
@@ -52,30 +53,20 @@ struct TimetableGridView: View {
                     timeRail(axis)
                         .frame(width: timeColumnWidth, height: gridHeight, alignment: .topLeading)
 
-                    // Pager: previous, current and next page side by side. The finger moves them,
-                    // like the Android pager; the time rail stays put.
-                    ZStack(alignment: .topLeading) {
-                        HStack(spacing: 0) {
-                            ForEach([-1, 0, 1], id: \.self) { offset in
-                                daysRow(pageDates(offset), dayWidth: dayWidth, axis: axis)
-                                    .frame(width: daysWidth, height: gridHeight, alignment: .topLeading)
-                            }
-                        }
-                        .offset(x: -daysWidth + dragX)
+                    // Native pager: previous, current and next page. The time rail stays put.
+                    HorizontalPager(pageKey: pageKey, link: pagerLink, onCommit: onSwipe) { offset in
+                        daysRow(pageDates(offset), dayWidth: dayWidth, axis: axis)
+                            .frame(width: daysWidth, height: gridHeight, alignment: .topLeading)
                     }
-                    .frame(width: daysWidth, height: gridHeight, alignment: .topLeading)
-                    .clipped()
+                    .frame(width: daysWidth, height: gridHeight)
                 }
                 .frame(height: gridHeight, alignment: .top)
                 .padding(.top, Self.topInset)
                 .padding(.bottom, Self.bottomInset)
                 .background(UntisPalette.timegridBackground)
             }
-            // While paging sideways the grid must not scroll up or down (and pull-to-refresh must not fire).
-            .scrollDisabled(isPaging)
             .refreshable { await onRefresh() }
             .simultaneousGesture(pinchGesture)
-            .pagerSwipe(dragX: $dragX, isPaging: $isPaging, pageWidth: daysWidth, onSwipe: onSwipe)
         }
         .background(UntisPalette.timegridBackground)
     }
@@ -127,83 +118,157 @@ struct TimetableGridView: View {
     }
 }
 
-// MARK: - Finger-following pager swipe (shared by the grid and the date strip)
+// MARK: - Native horizontal pager (shared by the grid and the date strip)
+//
+// A paging UIScrollView with three pages: previous, current, next. UIKit does the finger tracking,
+// the snapping and the rubber band, so a swipe never re-renders SwiftUI while the finger moves.
+// Direction lock comes for free: a horizontal UIScrollView inside the vertical grid ScrollView only
+// takes horizontal drags, the vertical one only vertical drags.
+// When a swipe settles on a side page, `onCommit` moves the selection; the new `pageKey` then
+// re-centres the pager in the same update, so the switch is invisible.
 
-/// One direction per gesture: the first movement decides between paging (horizontal) and scrolling
-/// (vertical), and the other direction stays locked until the finger lifts.
-struct PagerSwipeModifier: ViewModifier {
-    @Binding var dragX: CGFloat
-    /// True while a horizontal page swipe is in progress; the grid turns vertical scrolling off meanwhile.
-    @Binding var isPaging: Bool
-    let pageWidth: CGFloat
-    let onSwipe: (Int) -> Void
+/// Keeps several pagers (grid and date strip) on the same horizontal position while one is dragged.
+@MainActor
+final class PagerLink {
+    private let views = NSHashTable<PagerScrollView>.weakObjects()
 
-    @State private var isHorizontal: Bool?
-    /// Resets by itself when the system cancels the gesture (onEnded is not called then).
-    @GestureState private var isTouching = false
+    func add(_ view: PagerScrollView) { views.add(view) }
 
-    func body(content: Content) -> some View {
-        content.simultaneousGesture(
-            DragGesture(minimumDistance: 10)
-                .updating($isTouching) { _, state, _ in state = true }
-                .onChanged { value in
-                    if isHorizontal == nil {
-                        let horizontal = abs(value.translation.width) > abs(value.translation.height)
-                        isHorizontal = horizontal
-                        if horizontal { isPaging = true }
-                    }
-                    if isHorizontal == true { dragX = value.translation.width }
-                }
-                .onEnded { value in
-                    let horizontal = isHorizontal == true
-                    isHorizontal = nil
-                    isPaging = false
-                    guard horizontal else {
-                        dragX = 0
-                        return
-                    }
-
-                    let distance = value.translation.width
-                    let projected = value.predictedEndTranslation.width
-                    let commits = abs(distance) > pageWidth * 0.25 || abs(projected) > pageWidth * 0.6
-                    guard commits, pageWidth > 0 else {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { dragX = 0 }
-                        return
-                    }
-
-                    let step = distance < 0 ? 1 : -1
-                    withAnimation(.easeOut(duration: 0.2)) { dragX = CGFloat(-step) * pageWidth }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                        var transaction = Transaction()
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) {
-                            onSwipe(step)
-                            dragX = 0
-                        }
-                    }
-                }
-        )
-        .onChange(of: isTouching) { touching in
-            // Cancelled gesture (e.g. a system alert): undo the half-finished swipe and unlock scrolling.
-            guard !touching, isHorizontal != nil else { return }
-            let wasHorizontal = isHorizontal == true
-            isHorizontal = nil
-            isPaging = false
-            if wasHorizontal {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { dragX = 0 }
-            }
+    func follow(_ source: PagerScrollView) {
+        guard source.bounds.width > 0 else { return }
+        let fraction = source.contentOffset.x / source.bounds.width
+        for view in views.allObjects where view !== source && view.bounds.width > 0 {
+            view.isFollowing = true
+            view.contentOffset = CGPoint(x: fraction * view.bounds.width, y: 0)
+            view.isFollowing = false
         }
     }
 }
 
-extension View {
-    func pagerSwipe(
-        dragX: Binding<CGFloat>,
-        isPaging: Binding<Bool> = .constant(false),
-        pageWidth: CGFloat,
-        onSwipe: @escaping (Int) -> Void
-    ) -> some View {
-        modifier(PagerSwipeModifier(dragX: dragX, isPaging: isPaging, pageWidth: pageWidth, onSwipe: onSwipe))
+final class PagerScrollView: UIScrollView {
+    let hosts: [UIHostingController<AnyView>]
+    var pageKey: AnyHashable?
+    /// Set while another pager moves this one, so the move is not sent back.
+    var isFollowing = false
+    private var lastWidth: CGFloat = 0
+
+    override init(frame: CGRect) {
+        hosts = (0..<3).map { _ in UIHostingController(rootView: AnyView(EmptyView())) }
+        super.init(frame: frame)
+
+        isPagingEnabled = true
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        alwaysBounceVertical = false
+        isDirectionalLockEnabled = true
+        delaysContentTouches = false
+        scrollsToTop = false
+        contentInsetAdjustmentBehavior = .never
+        backgroundColor = .clear
+        clipsToBounds = true
+
+        for host in hosts {
+            host.view.backgroundColor = .clear
+            if #available(iOS 16.4, *) { host.safeAreaRegions = [] }
+            addSubview(host.view)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = bounds.size
+        guard size.width > 0 else { return }
+
+        contentSize = CGSize(width: size.width * 3, height: size.height)
+        for (index, host) in hosts.enumerated() {
+            host.view.frame = CGRect(x: size.width * CGFloat(index), y: 0, width: size.width, height: size.height)
+        }
+        // New width (rotation, view mode): show the middle page again.
+        if size.width != lastWidth {
+            lastWidth = size.width
+            recentre()
+        }
+    }
+
+    func recentre() {
+        guard bounds.width > 0 else { return }
+        isFollowing = true
+        contentOffset = CGPoint(x: bounds.width, y: 0)
+        isFollowing = false
+    }
+
+    /// Page under the finger: 0 previous, 1 current, 2 next.
+    var settledPage: Int {
+        guard bounds.width > 0 else { return 1 }
+        return Int((contentOffset.x / bounds.width).rounded())
+    }
+}
+
+struct HorizontalPager<Page: View>: UIViewRepresentable {
+    /// Identity of the current page (e.g. view mode + first date). A change re-centres the pager.
+    let pageKey: AnyHashable
+    let link: PagerLink
+    /// +1 = forward in time, -1 = backward.
+    let onCommit: (Int) -> Void
+    /// Content of the page `offset` pages away (-1, 0, +1).
+    @ViewBuilder let page: (Int) -> Page
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> PagerScrollView {
+        let view = PagerScrollView(frame: .zero)
+        view.delegate = context.coordinator
+        link.add(view)
+        return view
+    }
+
+    func updateUIView(_ view: PagerScrollView, context: Context) {
+        context.coordinator.parent = self
+        link.add(view)
+        for (index, host) in view.hosts.enumerated() {
+            host.rootView = AnyView(page(index - 1).ignoresSafeArea())
+        }
+        if view.pageKey != pageKey {
+            view.pageKey = pageKey
+            view.recentre()
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        var parent: HorizontalPager
+
+        init(parent: HorizontalPager) { self.parent = parent }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard let pager = scrollView as? PagerScrollView, !pager.isFollowing,
+                  pager.isTracking || pager.isDragging || pager.isDecelerating else { return }
+            parent.link.follow(pager)
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle(scrollView) }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate { settle(scrollView) }
+        }
+
+        private func settle(_ scrollView: UIScrollView) {
+            guard let pager = scrollView as? PagerScrollView else { return }
+            let step = pager.settledPage - 1
+            guard step != 0 else { return }
+
+            let keyBefore = pager.pageKey
+            parent.onCommit(step)
+
+            // Safety net: if the selection did not change, slide back to the current page.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak pager] in
+                guard let pager, pager.pageKey == keyBefore, !pager.isTracking, !pager.isDecelerating,
+                      pager.settledPage != 1 else { return }
+                pager.setContentOffset(CGPoint(x: pager.bounds.width, y: 0), animated: true)
+            }
+        }
     }
 }
 

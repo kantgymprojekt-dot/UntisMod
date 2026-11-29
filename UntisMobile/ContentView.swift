@@ -104,7 +104,8 @@ struct ContentView: View {
     @State private var pendingRow: Int?
     @State private var showClearConfirmation = false
     @State private var refreshToken = 0
-    @State private var dragX: CGFloat = 0
+    /// Links the grid pager and the date-strip pager (a plain object: moving them never re-renders SwiftUI).
+    @State private var pagerLink = PagerLink()
 
     @AppStorage("untis.mobile.showCancelledLessons") private var showCancelledLessons = true
     @AppStorage("untis.mobile.showRooms") private var showRooms = true
@@ -493,49 +494,43 @@ struct ContentView: View {
                 .padding(.leading, 5)
                 .frame(width: timeColumnWidth, height: Self.dateStripHeight, alignment: .leading)
 
-                ZStack(alignment: .leading) {
+                // Same native pager as the grid, linked to it, so both move together under the finger.
+                HorizontalPager(pageKey: pageKey, link: pagerLink, onCommit: { step in moveSelection(by: step) }) { offset in
                     HStack(spacing: 0) {
-                        ForEach([-1, 0, 1], id: \.self) { offset in
-                            HStack(spacing: 0) {
-                                ForEach(pageDates(offset), id: \.self) { date in
-                                    Button {
-                                        selectedDate = date
-                                    } label: {
-                                        // Orange only for today; every other day is white (dark mode).
-                                        VStack(spacing: 2) {
-                                            Text(String(UntisFormat.weekdayShort.string(from: date).prefix(2)))
-                                                .font(.system(size: 13, weight: .regular))
-                                            Text("\(UntisCalendar.calendar.component(.day, from: date))")
-                                                .font(.system(size: 17, weight: .bold))
-                                        }
-                                        .foregroundStyle(UntisCalendar.calendar.isDateInToday(date) ? UntisPalette.brand : UntisPalette.dateText)
-                                        .frame(width: dayWidth, height: Self.dateStripHeight)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
+                        ForEach(pageDates(offset), id: \.self) { date in
+                            Button {
+                                selectedDate = date
+                            } label: {
+                                // Orange only for today; every other day is white (dark mode).
+                                VStack(spacing: 2) {
+                                    Text(String(UntisFormat.weekdayShort.string(from: date).prefix(2)))
+                                        .font(.system(size: 13, weight: .regular))
+                                    Text("\(UntisCalendar.calendar.component(.day, from: date))")
+                                        .font(.system(size: 17, weight: .bold))
                                 }
+                                .foregroundStyle(UntisCalendar.calendar.isDateInToday(date) ? UntisPalette.brand : UntisPalette.dateText)
+                                .frame(width: dayWidth, height: Self.dateStripHeight)
+                                .contentShape(Rectangle())
                             }
-                            .frame(width: dayWidth * CGFloat(max(dates.count, 1)))
+                            .buttonStyle(.plain)
                         }
                     }
-                    .offset(x: -dayWidth * CGFloat(max(dates.count, 1)) + dragX)
+                    .frame(width: dayWidth * CGFloat(max(dates.count, 1)), height: Self.dateStripHeight, alignment: .leading)
                 }
-                .frame(width: dayWidth * CGFloat(max(dates.count, 1)), height: Self.dateStripHeight, alignment: .leading)
-                .clipped()
+                .frame(width: dayWidth * CGFloat(max(dates.count, 1)), height: Self.dateStripHeight)
             }
             // No separator line: in Untis the grey grid simply starts below the black strip.
             .background(UntisPalette.timetableBackground)
-            .contentShape(Rectangle())
-            .pagerSwipe(
-                dragX: $dragX,
-                pageWidth: dayWidth * CGFloat(max(dates.count, 1)),
-                onSwipe: { step in moveSelection(by: step) }
-            )
         }
         .frame(height: Self.dateStripHeight)
     }
 
     private static let dateStripHeight: CGFloat = 48
+
+    /// Identity of the page on screen. When it changes, both pagers re-centre on the new page.
+    private var pageKey: AnyHashable {
+        AnyHashable("\(displayMode.rawValue)|\(UntisCalendar.key(visibleDates.first ?? selectedDate))")
+    }
 
     /// Classes line on the cards: hidden where Untis hides it (see `ClassLineRule`).
     private var classLineRule: ClassLineRule {
@@ -566,7 +561,8 @@ struct ContentView: View {
             onSwipe: { step in moveSelection(by: step) },
             onRefresh: { await app.ensureLoaded(for: visibleDates, force: true) },
             pageDates: { pageDates($0) },
-            dragX: $dragX,
+            pageKey: pageKey,
+            pagerLink: pagerLink,
             classLine: classLineRule
         )
         .overlay(alignment: .top) {
@@ -684,9 +680,14 @@ struct ContentView: View {
         return (0..<displayMode.numberOfDays).map { UntisCalendar.addingWeekdays(first, $0) }
     }
 
-    /// Moves one page forward (+1) or back (-1). The pager has already animated the slide.
+    /// Moves one page forward (+1) or back (-1). The pager has already animated the slide,
+    /// so the change must not animate again.
     private func moveSelection(by step: Int) {
-        selectedDate = pageDates(step).first ?? selectedDate
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            selectedDate = pageDates(step).first ?? selectedDate
+        }
     }
 
     /// Periods on the same day that overlap in time with `entry`; the detail page shows them as tabs.
