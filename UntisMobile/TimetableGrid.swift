@@ -24,6 +24,8 @@ struct TimetableGridView: View {
 
     @State private var pinchBase: CGFloat = 1
     @State private var isPinching = false
+    /// A horizontal page swipe is in progress: vertical scrolling is locked until the finger lifts.
+    @State private var isPaging = false
 
     static let minZoom: CGFloat = 0.7
     static let maxZoom: CGFloat = 3.0
@@ -69,9 +71,11 @@ struct TimetableGridView: View {
                 .padding(.bottom, Self.bottomInset)
                 .background(UntisPalette.timegridBackground)
             }
+            // While paging sideways the grid must not scroll up or down (and pull-to-refresh must not fire).
+            .scrollDisabled(isPaging)
             .refreshable { await onRefresh() }
             .simultaneousGesture(pinchGesture)
-            .pagerSwipe(dragX: $dragX, pageWidth: daysWidth, onSwipe: onSwipe)
+            .pagerSwipe(dragX: $dragX, isPaging: $isPaging, pageWidth: daysWidth, onSwipe: onSwipe)
         }
         .background(UntisPalette.timegridBackground)
     }
@@ -125,25 +129,35 @@ struct TimetableGridView: View {
 
 // MARK: - Finger-following pager swipe (shared by the grid and the date strip)
 
+/// One direction per gesture: the first movement decides between paging (horizontal) and scrolling
+/// (vertical), and the other direction stays locked until the finger lifts.
 struct PagerSwipeModifier: ViewModifier {
     @Binding var dragX: CGFloat
+    /// True while a horizontal page swipe is in progress; the grid turns vertical scrolling off meanwhile.
+    @Binding var isPaging: Bool
     let pageWidth: CGFloat
     let onSwipe: (Int) -> Void
 
     @State private var isHorizontal: Bool?
+    /// Resets by itself when the system cancels the gesture (onEnded is not called then).
+    @GestureState private var isTouching = false
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(
             DragGesture(minimumDistance: 10)
+                .updating($isTouching) { _, state, _ in state = true }
                 .onChanged { value in
                     if isHorizontal == nil {
-                        isHorizontal = abs(value.translation.width) > abs(value.translation.height)
+                        let horizontal = abs(value.translation.width) > abs(value.translation.height)
+                        isHorizontal = horizontal
+                        if horizontal { isPaging = true }
                     }
                     if isHorizontal == true { dragX = value.translation.width }
                 }
                 .onEnded { value in
                     let horizontal = isHorizontal == true
                     isHorizontal = nil
+                    isPaging = false
                     guard horizontal else {
                         dragX = 0
                         return
@@ -169,12 +183,27 @@ struct PagerSwipeModifier: ViewModifier {
                     }
                 }
         )
+        .onChange(of: isTouching) { touching in
+            // Cancelled gesture (e.g. a system alert): undo the half-finished swipe and unlock scrolling.
+            guard !touching, isHorizontal != nil else { return }
+            let wasHorizontal = isHorizontal == true
+            isHorizontal = nil
+            isPaging = false
+            if wasHorizontal {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { dragX = 0 }
+            }
+        }
     }
 }
 
 extension View {
-    func pagerSwipe(dragX: Binding<CGFloat>, pageWidth: CGFloat, onSwipe: @escaping (Int) -> Void) -> some View {
-        modifier(PagerSwipeModifier(dragX: dragX, pageWidth: pageWidth, onSwipe: onSwipe))
+    func pagerSwipe(
+        dragX: Binding<CGFloat>,
+        isPaging: Binding<Bool> = .constant(false),
+        pageWidth: CGFloat,
+        onSwipe: @escaping (Int) -> Void
+    ) -> some View {
+        modifier(PagerSwipeModifier(dragX: dragX, isPaging: isPaging, pageWidth: pageWidth, onSwipe: onSwipe))
     }
 }
 
