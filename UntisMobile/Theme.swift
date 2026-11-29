@@ -215,6 +215,11 @@ enum UntisFormat {
     static let fullDate = make("EEEE, d MMMM yyyy")
     static let detailDate = make("EEE | dd.MM.yy")
 
+    /// "09:40" → "9:40", the way Untis writes times on the detail page.
+    static func shortClock(_ clock: String) -> String {
+        clock.hasPrefix("0") && clock.count == 5 ? String(clock.dropFirst()) : clock
+    }
+
     private static func make(_ format: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale.current

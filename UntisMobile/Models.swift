@@ -492,6 +492,8 @@ struct TimetableEntry: Identifiable, Hashable {
     var startTime: String = ""
     var endTime: String = ""
     var colorHex: String = "#E5F0F7"
+    /// Left-to-right order among parallel lessons, as the Untis server lays them out (0 when unknown).
+    var layoutOrder: Int = 0
 
     /// Edit mode only: an empty slot that can be filled, or a cancelled lesson the user hid.
     var isPlaceholder: Bool = false
@@ -599,7 +601,10 @@ enum EntryLayout {
     /// widens right over sub-columns nobody else uses at that time, and lessons with the same period
     /// range that sit next to each other share their combined width equally.
     static func position(_ entries: [TimetableEntry]) -> [PositionedEntry] {
-        let sorted = entries.sorted { ($0.startRow, -$0.span) < ($1.startRow, -$1.span) }
+        // Same start: the server's left-to-right order first, then longer lessons first, then a stable id.
+        let sorted = entries.sorted {
+            ($0.startRow, $0.layoutOrder, -$0.span, $0.id) < ($1.startRow, $1.layoutOrder, -$1.span, $1.id)
+        }
 
         var output: [PositionedEntry] = []
         var cluster: [(entry: TimetableEntry, column: Int)] = []

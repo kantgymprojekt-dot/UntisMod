@@ -97,6 +97,11 @@ struct RawTimeUnit: Decodable {
     }
 }
 
+struct RawSubject: Decodable {
+    let name: String?
+    let backColor: String?
+}
+
 struct RawTimegridDay: Decodable {
     let day: Int
     let timeUnits: [RawTimeUnit]
@@ -152,6 +157,10 @@ struct RestPeriod {
     var notes: [String]
     var elements: [RestElement]
     var layoutId: String
+    /// Colour the school gave this lesson ("" when none), e.g. "#f49f25".
+    var color: String
+    /// Server-side horizontal position among parallel lessons (left to right).
+    var layoutPosition: Int
 
     static func parse(_ data: Data) throws -> [RestPeriod] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -172,7 +181,8 @@ struct RestPeriod {
                       let date = UntisCalendar.date(fromISO: String(start.prefix(10))) else { continue }
 
                 var elements: [RestElement] = []
-                for position in 1...5 {
+                // Untis has up to seven positions; classes often sit in 6 or 7.
+                for position in 1...7 {
                     for item in (entry["position\(position)"] as? [[String: Any]]) ?? [] {
                         let current = (item["current"] as? [String: Any]) ?? item
                         let removed = item["removed"] as? [String: Any]
@@ -204,7 +214,9 @@ struct RestPeriod {
                     title: text(entry["name"]),
                     notes: notes,
                     elements: elements,
-                    layoutId: ((entry["ids"] as? [Any])?.first).map { "\($0)" } ?? ""
+                    layoutId: ((entry["ids"] as? [Any])?.first).map { "\($0)" } ?? "",
+                    color: text(entry["color"]),
+                    layoutPosition: (entry["layoutStartPosition"] as? NSNumber)?.intValue ?? 0
                 ))
             }
         }
@@ -267,6 +279,12 @@ final class UntisClient {
     func klassen(_ session: UntisSession) async throws -> [UntisKlasse] {
         try await call([UntisKlasse].self, server: session.server, school: session.school,
                        sessionId: session.sessionId, method: "getKlassen", params: [String: Any]())
+    }
+
+    /// Subjects with the colours the school assigned (`backColor`, e.g. "f49f25"; missing when none).
+    func subjects(_ session: UntisSession) async throws -> [RawSubject] {
+        try await call([RawSubject].self, server: session.server, school: session.school,
+                       sessionId: session.sessionId, method: "getSubjects", params: [String: Any]())
     }
 
     func timegrid(_ session: UntisSession) async throws -> [RawTimegridDay] {

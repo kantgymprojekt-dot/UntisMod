@@ -44,8 +44,10 @@ Icons (`Assets.xcassets/untis_ic_*`, converted from the 6.8.3 vector drawables t
 - **Swipe** left or right to move by one page: one school day in Day view, the shown number of days in 2/3 Days, one week in Week view. Weekends are skipped. Pull down to refresh.
 - **Pinch** to zoom (70 % – 300 %). The zoom level is saved. The menu also has Zoom in / out / Reset.
 - The grid is **time-proportional** like Untis (1.4 pt per minute at 100 %), so breaks show as gaps. Start times sit at the top of each period and end times at the bottom.
-- **Cards** show, top to bottom, teacher, subject and room. Text scales with card width, height and zoom (8–20 pt); when space runs out the room drops first, then the teacher (`CardMetrics`). Single periods get the Untis **⋮** badge, lessons with notes an **i** badge. Double periods (adjacent identical periods are merged) get no ⋮.
-- **Subject colours** (on by default, Options → Show subject colours) colour the card's left bar, and the card background in light mode.
+- **Cards** show, top to bottom, teacher, subject, room and, for lessons shared by several classes, the classes (`ClassLineRule`). Text keeps one size in day view and only shrinks in very narrow cards; when space runs out the classes drop first, then the room, then the teacher (`CardMetrics`). As in Untis, the **⋮** badge marks a card where a line had to drop out, and the **i** badge a lesson with notes.
+- **Subject colours** (on by default, ⋮ menu → Options → Show subject colours) come from the school: the lesson's REST `color`, else the subject's `backColor` from `getSubjects`. Lessons without a school colour keep the grey bar.
+- Parallel lessons are ordered left to right as the server lays them out (`layoutStartPosition`); the detail page tabs follow the same order.
+- **Home** shows the school name, **My events** (upcoming exams from the loaded weeks) and **Contact hours** (not loaded from the school; always empty). **Profile** shows the account card, What's new, Rate app (opens Untis in the App Store), About and Log out. **Options** is in the timetable's ⋮ menu.
 - A **red line** marks the current time in today's column.
 - **Cancelled** lessons get a red outline, a hatch pattern and strikethrough. **Exams** get a brown/amber outline with the exam icon. **Changes** (substitution, room change) get a green outline with the original value struck through.
 - Lessons that run in parallel are shown side by side in equal sub-columns; a lesson widens into space no other lesson uses at that time (`EntryLayout`).

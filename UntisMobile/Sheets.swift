@@ -519,3 +519,31 @@ struct InfoSheet: View {
         .presentationDetents([.medium, .large])
     }
 }
+
+/// Profile → What's new: the latest changes of this app.
+struct WhatsNewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Timetable") {
+                    Text("Lessons are laid out on a time scale, so breaks show as gaps.")
+                    Text("Lessons for several classes show the classes; \"⋮\" marks a lesson whose details do not all fit.")
+                    Text("Subject colours come from your school.")
+                    Text("A red line shows the current time.")
+                }
+                Section("Menu") {
+                    Text("Options moved to the ⋮ menu of the timetable.")
+                    Text("Revert all removes your local changes.")
+                }
+            }
+            .navigationTitle("What's new")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

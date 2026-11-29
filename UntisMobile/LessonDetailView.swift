@@ -52,10 +52,9 @@ struct LessonDetailView: View {
             Rectangle().fill(UntisPalette.separator).frame(height: 0.7)
 
             ScrollView {
+                // Untis shows no made-up "Substitution text" row; the change is already in the summary
+                // ("Ol | Klu"), and a substitution text from the school arrives with the notes.
                 VStack(spacing: 0) {
-                    if (entry.status == .substitution || entry.status == .roomChange), !entry.changeText.isEmpty {
-                        detailRow(id: "change", icon: "untis_ic_my_timetable", title: "Substitution text", text: entry.changeText)
-                    }
                     if entry.status == .exam {
                         detailRow(id: "exam", icon: "untis_ic_exam", title: "Exam", text: entry.subjectLong.isEmpty ? entry.subject : entry.subjectLong)
                     }
@@ -74,13 +73,14 @@ struct LessonDetailView: View {
 
     private var header: some View {
         ZStack {
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 Text(UntisFormat.detailDate.string(from: entry.date))
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(UntisPalette.subtitle.opacity(0.95))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(UntisPalette.text)
                 if !entry.startTime.isEmpty {
-                    Text("\(entry.startTime) - \(entry.endTime)")
-                        .font(.system(size: 15, weight: .regular))
+                    // Untis drops the leading zero of the hour: "9:40 - 10:25".
+                    Text("\(UntisFormat.shortClock(entry.startTime)) - \(UntisFormat.shortClock(entry.endTime))")
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(UntisPalette.subtitle)
                 }
             }
@@ -89,8 +89,8 @@ struct LessonDetailView: View {
                 Button(action: onClose) {
                     UntisIcon(asset: "untis_ic_cancel", symbol: "xmark")
                         .foregroundStyle(UntisPalette.navigationTint)
-                        .frame(width: 24, height: 24)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 20, height: 20)
+                        .frame(width: 40, height: 40)
                         .background(Color.white.opacity(0.12), in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -108,27 +108,30 @@ struct LessonDetailView: View {
 
     private var tabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 28) {
+            HStack(spacing: 4) {
                 ForEach(group.indices, id: \.self) { index in
                     Button {
                         selection = index
                         expanded = []
                     } label: {
-                        VStack(spacing: 10) {
+                        // Untis: bold label, the underline as wide as the padded tab.
+                        VStack(spacing: 9) {
                             Text(tabTitle(group[index]))
-                                .font(.system(size: 20, weight: .bold))
-                                .foregroundStyle(index == selection ? Color.white : Color.white.opacity(0.62))
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(index == selection ? Color.white : Color.white.opacity(0.6))
+                                .padding(.horizontal, 8)
                             Rectangle()
                                 .fill(index == selection ? Color.white : Color.clear)
-                                .frame(height: 4)
+                                .frame(height: 2.5)
                         }
+                        .fixedSize()
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
+            .padding(.horizontal, 8)
+            .padding(.top, 11)
         }
         .background(UntisPalette.tabBarBackground)
     }
@@ -140,37 +143,39 @@ struct LessonDetailView: View {
     // MARK: Summary: class, subject, room, teacher – one per line
 
     private var summary: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        // Untis: class and subject a little larger, room and teacher below; all regular weight.
+        VStack(alignment: .leading, spacing: 8) {
             if !entry.classNames.isEmpty {
-                Text(entry.classNames)
-                    .font(.system(size: 26, weight: .medium))
+                Text(entry.classNames.replacingOccurrences(of: ", ", with: ","))
+                    .font(.system(size: 18, weight: .regular))
             }
-            Text(subjectTitle)
-                .font(.system(size: 26, weight: .medium))
+            line(subjectTitle, original: entry.originalSubject, size: 18)
                 .strikethrough(entry.status == .cancelled)
             if showRooms, !entry.room.isEmpty {
-                line(entry.room, original: entry.originalRoom)
+                line(entry.room, original: entry.originalRoom, size: 15)
             }
             if !entry.teacher.isEmpty {
-                line(entry.teacher, original: entry.originalTeacher)
+                line(entry.teacher, original: entry.originalTeacher, size: 15)
             }
         }
         .foregroundStyle(primary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 22)
+        .padding(.horizontal, 14)
+        .padding(.top, 20)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(UntisPalette.surface)
     }
 
-    private func line(_ text: String, original: String) -> some View {
-        HStack(spacing: 10) {
-            Text(text).font(.system(size: 21, weight: .regular))
-            if !original.isEmpty, original != text {
-                Text(original)
-                    .font(.system(size: 17))
-                    .strikethrough()
-                    .foregroundStyle(UntisPalette.subtitle)
-            }
+    /// A changed value reads "Ol | Klu" in Untis: the replaced one struck through first, then the new one.
+    @ViewBuilder
+    private func line(_ text: String, original: String, size: CGFloat) -> some View {
+        if !original.isEmpty, original != text {
+            (Text(original).strikethrough().foregroundColor(UntisPalette.subtitle)
+                + Text(" | ").foregroundColor(UntisPalette.subtitle)
+                + Text(text))
+                .font(.system(size: size, weight: .regular))
+        } else {
+            Text(text).font(.system(size: size, weight: .regular))
         }
     }
 
@@ -212,16 +217,5 @@ struct LessonDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-private extension TimetableEntry {
-    /// "Ol → Mü" style summary of what was replaced.
-    var changeText: String {
-        var parts: [String] = []
-        if !originalTeacher.isEmpty, originalTeacher != teacher { parts.append("\(originalTeacher) → \(teacher)") }
-        if !originalSubject.isEmpty, originalSubject != subject { parts.append("\(originalSubject) → \(subject)") }
-        if !originalRoom.isEmpty, originalRoom != room { parts.append("\(originalRoom) → \(room)") }
-        return parts.joined(separator: "\n")
     }
 }

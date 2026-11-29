@@ -63,6 +63,7 @@ private enum AppSheetKind {
     case options
     case help
     case info
+    case whatsNew
 }
 
 private struct AppSheet: Identifiable {
@@ -119,8 +120,8 @@ struct ContentView: View {
         TabView(selection: $selectedTab) {
             tabPage(.home) {
                 HomeScreen(
-                    entries: todayEntries,
-                    isLive: app.isLive,
+                    schoolName: homeTitle,
+                    events: { upcomingEvents },
                     showRooms: showRooms
                 )
             }
@@ -145,7 +146,7 @@ struct ContentView: View {
                     app: app,
                     onLogin: { fullScreenPage = .login },
                     onAbout: { activeSheet = AppSheet(kind: .info) },
-                    onOptions: { activeSheet = AppSheet(kind: .options) }
+                    onWhatsNew: { activeSheet = AppSheet(kind: .whatsNew) }
                 )
             }
             .tabItem { tabLabel(.profile) }
@@ -272,6 +273,8 @@ struct ContentView: View {
             HelpSheet(isLive: app.isLive)
         case .info:
             InfoSheet(isLive: app.isLive)
+        case .whatsNew:
+            WhatsNewSheet()
         }
     }
 
@@ -292,37 +295,47 @@ struct ContentView: View {
         app.isLive ? (app.element?.name ?? "Timetable") : "Demo"
     }
 
+    @ViewBuilder
     private func navigationHeader(for tab: MainTab) -> some View {
+        switch tab {
+        case .timetable: timetableHeader
+        case .profile:
+            // Untis: small centred title, no buttons.
+            Text("Profile")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(UntisPalette.text)
+                .frame(maxWidth: .infinity)
+                .frame(height: 57)
+                .padding(.top, 3)
+                .padding(.bottom, 4)
+                .background(UntisPalette.timetableBackground)
+        case .home:
+            // The Home page draws its own title (the school name).
+            EmptyView()
+        }
+    }
+
+    private var timetableHeader: some View {
         ZStack {
-            if tab == .timetable {
-                Button {
-                    if app.isLive {
-                        activeSheet = AppSheet(kind: .classPicker)
-                    } else {
-                        fullScreenPage = .login
-                    }
-                } label: {
-                    HStack(spacing: 7) {
-                        Text(headerTitle)
-                            .font(.system(size: 19, weight: .semibold))
-                        UntisIcon(asset: "untis_ic_arrow_down_small", symbol: "chevron.down")
-                            .frame(width: 12, height: 12)
-                    }
-                    .foregroundStyle(UntisPalette.title)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .contentShape(Rectangle())
+            Button {
+                if app.isLive {
+                    activeSheet = AppSheet(kind: .classPicker)
+                } else {
+                    fullScreenPage = .login
                 }
-                .buttonStyle(.plain)
-            } else {
-                HStack {
-                    Text(tab.rawValue)
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(UntisPalette.title)
-                    Spacer()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(headerTitle)
+                        .font(.system(size: 19, weight: .regular))
+                    UntisIcon(asset: "untis_ic_arrow_down_small", symbol: "chevron.down")
+                        .frame(width: 15, height: 15)
                 }
-                .padding(.horizontal, 5)
+                .foregroundStyle(UntisPalette.text)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
@@ -332,23 +345,21 @@ struct ContentView: View {
                         activeSheet = AppSheet(kind: .info)
                     } label: {
                         UntisIcon(asset: "untis_ic_info", symbol: "info.circle")
-                            .foregroundStyle(UntisPalette.navigationTint)
+                            .foregroundStyle(UntisPalette.text)
                             .frame(width: 24, height: 24)
                             .frame(width: 34, height: 38)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Info")
 
-                    if tab == .timetable {
-                        timetableMenu
-                    }
+                    timetableMenu
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .modifier(UntisLiquidGlassCapsule())
             }
         }
-        .frame(height: tab == .timetable ? 57 : 64)
+        .frame(height: 57)
         .padding(.horizontal, 17)
         .padding(.top, 3)
         .padding(.bottom, 4)
@@ -379,6 +390,12 @@ struct ContentView: View {
             }
 
             Button {
+                activeSheet = AppSheet(kind: .options)
+            } label: {
+                Label("Options", systemImage: "gearshape")
+            }
+
+            Button {
                 activeSheet = AppSheet(kind: .help)
             } label: {
                 UntisLabel("Help", icon: "untis_ic_help")
@@ -395,7 +412,7 @@ struct ContentView: View {
             }
         } label: {
             UntisIcon(asset: "untis_ic_more_vert", symbol: "ellipsis")
-                .foregroundStyle(UntisPalette.navigationTint)
+                .foregroundStyle(UntisPalette.text)
                 .frame(width: 24, height: 24)
                 .frame(width: 30, height: 38)
         }
@@ -461,16 +478,20 @@ struct ContentView: View {
             let dayWidth = max(40, (geometry.size.width - timeColumnWidth) / CGFloat(max(dates.count, 1)))
 
             HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 3) {
+                // Untis: "W 50" regular, the month bold below it.
+                VStack(alignment: .leading, spacing: 2) {
                     Text("W \(UntisCalendar.weekNumber(of: selectedDate))")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(UntisPalette.text)
                     Text(UntisFormat.monthShort.string(from: selectedDate))
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(UntisPalette.dateText)
                 }
-                .foregroundStyle(UntisPalette.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 // Padding inside the rail width, so the day labels sit exactly above the grid columns.
-                .padding(.leading, 4)
-                .frame(width: timeColumnWidth, height: 57, alignment: .leading)
+                .padding(.leading, 5)
+                .frame(width: timeColumnWidth, height: Self.dateStripHeight, alignment: .leading)
 
                 ZStack(alignment: .leading) {
                     HStack(spacing: 0) {
@@ -483,12 +504,12 @@ struct ContentView: View {
                                         // Orange only for today; every other day is white (dark mode).
                                         VStack(spacing: 2) {
                                             Text(String(UntisFormat.weekdayShort.string(from: date).prefix(2)))
-                                                .font(.system(size: 13, weight: .semibold))
+                                                .font(.system(size: 13, weight: .regular))
                                             Text("\(UntisCalendar.calendar.component(.day, from: date))")
                                                 .font(.system(size: 17, weight: .bold))
                                         }
                                         .foregroundStyle(UntisCalendar.calendar.isDateInToday(date) ? UntisPalette.brand : UntisPalette.dateText)
-                                        .frame(width: dayWidth, height: 57)
+                                        .frame(width: dayWidth, height: Self.dateStripHeight)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -499,13 +520,11 @@ struct ContentView: View {
                     }
                     .offset(x: -dayWidth * CGFloat(max(dates.count, 1)) + dragX)
                 }
-                .frame(width: dayWidth * CGFloat(max(dates.count, 1)), height: 57, alignment: .leading)
+                .frame(width: dayWidth * CGFloat(max(dates.count, 1)), height: Self.dateStripHeight, alignment: .leading)
                 .clipped()
             }
+            // No separator line: in Untis the grey grid simply starts below the black strip.
             .background(UntisPalette.timetableBackground)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(UntisPalette.separator.opacity(0.65)).frame(height: 0.7)
-            }
             .contentShape(Rectangle())
             .pagerSwipe(
                 dragX: $dragX,
@@ -513,7 +532,19 @@ struct ContentView: View {
                 onSwipe: { step in moveSelection(by: step) }
             )
         }
-        .frame(height: 57)
+        .frame(height: Self.dateStripHeight)
+    }
+
+    private static let dateStripHeight: CGFloat = 48
+
+    /// Classes line on the cards: hidden where Untis hides it (see `ClassLineRule`).
+    private var classLineRule: ClassLineRule {
+        guard app.isLive, let element = app.element else { return ClassLineRule() }
+        switch element.type {
+        case 1: return ClassLineRule(ownClassName: element.name)
+        case 5: return ClassLineRule(hidesSingleClass: true)
+        default: return ClassLineRule()
+        }
     }
 
     // MARK: Timetable
@@ -535,7 +566,8 @@ struct ContentView: View {
             onSwipe: { step in moveSelection(by: step) },
             onRefresh: { await app.ensureLoaded(for: visibleDates, force: true) },
             pageDates: { pageDates($0) },
-            dragX: $dragX
+            dragX: $dragX,
+            classLine: classLineRule
         )
         .overlay(alignment: .top) {
             if app.isLive && app.isLoading {
@@ -609,8 +641,20 @@ struct ContentView: View {
         )
     }
 
-    private var todayEntries: [TimetableEntry] {
-        entries(for: UntisCalendar.normalized(Date())).sorted { $0.startRow < $1.startRow }
+    /// Home title: the school name in capitals, like Untis ("KANT-GYMNASIUM BOPPARD").
+    private var homeTitle: String {
+        guard let profile = app.profile else { return "DEMO SCHOOL" }
+        let name = profile.school.isEmpty ? profile.schoolName : profile.school
+        return name.uppercased()
+    }
+
+    /// "My events": exams in the next three school weeks that are already loaded (local changes included).
+    private var upcomingEvents: [TimetableEntry] {
+        let today = UntisCalendar.normalized(Date())
+        return (0..<15)
+            .map { UntisCalendar.addingWeekdays(today, $0) }
+            .flatMap { date in entries(for: date).filter { $0.status == .exam && !$0.isPlaceholder && !$0.isHidden } }
+            .sorted { ($0.date, $0.startRow) < ($1.date, $1.startRow) }
     }
 
     /// The dates currently on screen. Day views skip weekends and may cross into the next week.
@@ -646,11 +690,15 @@ struct ContentView: View {
     }
 
     /// Periods on the same day that overlap in time with `entry`; the detail page shows them as tabs.
+    /// Tabs follow the cards from left to right, as in Untis.
     private func parallelGroup(for entry: TimetableEntry) -> [TimetableEntry] {
-        let overlapping = entries(for: entry.date).filter {
-            !$0.isPlaceholder && !$0.isHidden && $0.startRow < entry.endRow && entry.startRow < $0.endRow
+        let overlapping = EntryLayout.position(entries(for: entry.date)).filter {
+            !$0.entry.isPlaceholder && !$0.entry.isHidden
+                && $0.entry.startRow < entry.endRow && entry.startRow < $0.entry.endRow
         }
-        let sorted = overlapping.sorted { ($0.startRow, $0.id) < ($1.startRow, $1.id) }
+        let sorted = overlapping
+            .sorted { ($0.x, $0.entry.startRow, $0.entry.id) < ($1.x, $1.entry.startRow, $1.entry.id) }
+            .map(\.entry)
         return sorted.isEmpty ? [entry] : sorted
     }
 
@@ -701,155 +749,205 @@ struct ContentView: View {
 
 // MARK: - Home
 
+/// Laid out like the Untis Home tab: the school name in capitals, then "My events" and "Contact hours".
 private struct HomeScreen: View {
-    let entries: [TimetableEntry]
-    let isLive: Bool
+    let schoolName: String
+    let events: () -> [TimetableEntry]
+    let showRooms: Bool
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 22) {
+                    Text(schoolName)
+                        .font(.system(size: 21, weight: .bold))
+                        .foregroundStyle(UntisPalette.text)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 2)
+
+                    VStack(spacing: 0) {
+                        NavigationLink {
+                            EventsPage(events: events(), showRooms: showRooms)
+                        } label: {
+                            HomeRow(asset: "untis_ic_examination", symbol: "doc.text", title: "My events")
+                        }
+                        Rectangle().fill(UntisPalette.separator).frame(height: 0.6).padding(.leading, 14)
+                        NavigationLink {
+                            ContactHoursPage()
+                        } label: {
+                            HomeRow(asset: "untis_ic_teacher", symbol: "person.wave.2", title: "Contact hours")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .background(UntisPalette.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .padding(.horizontal, 13)
+                .padding(.top, 62)
+                .padding(.bottom, 20)
+            }
+            .background(UntisPalette.timetableBackground.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+}
+
+private struct HomeRow: View {
+    let asset: String
+    let symbol: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            UntisIcon(asset: asset, symbol: symbol)
+                .foregroundStyle(UntisPalette.text)
+                .frame(width: 24, height: 24)
+            Text(title)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(UntisPalette.title)
+            Spacer(minLength: 8)
+            UntisIcon(asset: "untis_ic_arrow_right", symbol: "chevron.right")
+                .foregroundStyle(UntisPalette.navigationTint)
+                .frame(width: 16, height: 16)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 15)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Home → My events: upcoming exams from the loaded timetable.
+private struct EventsPage: View {
+    let events: [TimetableEntry]
     let showRooms: Bool
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Today")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(UntisPalette.title)
-                    Text(UntisFormat.fullDate.string(from: UntisCalendar.normalized(Date())))
-                        .font(.system(size: 14))
-                        .foregroundStyle(UntisPalette.subtitle)
-                }
-
-                if entries.isEmpty {
-                    Text("Enjoy your time off!")
-                        .font(.system(size: 14))
-                        .foregroundStyle(UntisPalette.subtitle)
-                        .padding(18)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(UntisPalette.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(entries) { entry in
-                            lessonRow(entry)
-                            if entry.id != entries.last?.id {
-                                Divider().overlay(UntisPalette.separator).padding(.leading, 62)
-                            }
+            if events.isEmpty {
+                Text("No events")
+                    .font(.system(size: 15))
+                    .foregroundStyle(UntisPalette.subtitle)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 60)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(events) { event in
+                        row(event)
+                        if event.id != events.last?.id {
+                            Rectangle().fill(UntisPalette.separator).frame(height: 0.6).padding(.leading, 50)
                         }
                     }
-                    .background(UntisPalette.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
+                .background(UntisPalette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 13)
+                .padding(.top, 12)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 20)
         }
+        .background(UntisPalette.timetableBackground.ignoresSafeArea())
+        .navigationTitle("My events")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func lessonRow(_ entry: TimetableEntry) -> some View {
-        HStack(spacing: 12) {
-            VStack(spacing: 2) {
-                Text(entry.startTime)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                Text(entry.endTime)
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(UntisPalette.subtitle)
-            }
-            .foregroundStyle(UntisPalette.title)
-            .frame(width: 42)
-
-            RoundedRectangle(cornerRadius: 2)
-                .fill(entry.status.accent)
-                .frame(width: 3, height: 34)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.subject.isEmpty ? "—" : entry.subject)
-                    .font(.system(size: 16, weight: .semibold))
-                    .strikethrough(entry.status == .cancelled)
+    private func row(_ event: TimetableEntry) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            UntisIcon(asset: "untis_ic_exam", symbol: "doc.text")
+                .foregroundStyle(UntisPalette.examBorder)
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(event.subjectLong.isEmpty ? (event.subject.isEmpty ? "Exam" : event.subject) : event.subjectLong)
+                    .font(.system(size: 17))
                     .foregroundStyle(UntisPalette.title)
-                Text([entry.teacher, showRooms ? entry.room : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 13))
+                Text("\(UntisFormat.detailDate.string(from: event.date))  \(UntisFormat.shortClock(event.startTime)) - \(UntisFormat.shortClock(event.endTime))")
+                    .font(.system(size: 14))
                     .foregroundStyle(UntisPalette.subtitle)
+                let details = [event.teacher, showRooms ? event.room : ""].filter { !$0.isEmpty }.joined(separator: " | ")
+                if !details.isEmpty {
+                    Text(details)
+                        .font(.system(size: 14))
+                        .foregroundStyle(UntisPalette.subtitle)
+                }
             }
             Spacer(minLength: 0)
-
-            if entry.status != .normal {
-                Text(entry.status.shortTitle)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(entry.status.accent)
-            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(14)
+    }
+}
+
+/// Home → Contact hours. This app does not load contact hours from the school.
+private struct ContactHoursPage: View {
+    var body: some View {
+        Text("No contact hours")
+            .font(.system(size: 15))
+            .foregroundStyle(UntisPalette.subtitle)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.top, 60)
+            .background(UntisPalette.timetableBackground.ignoresSafeArea())
+            .navigationTitle("Contact hours")
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
 // MARK: - Profile
 
+/// Laid out like the Untis Profile tab: account card (initial, name, role), then
+/// What's new · Rate app | About, then Log out.
 private struct ProfileScreen: View {
     @ObservedObject var app: AppModel
     let onLogin: () -> Void
     let onAbout: () -> Void
-    let onOptions: () -> Void
+    let onWhatsNew: () -> Void
 
+    @Environment(\.openURL) private var openURL
     @State private var showLogoutConfirmation = false
 
     private var title: String { app.profile?.username ?? "Demo profile" }
-    private var subtitle: String { app.profile?.schoolName ?? "Offline demo timetable" }
+
+    /// The role shown under the name: personType 1 class, 2 teacher, 5 student.
+    private var role: String {
+        guard let profile = app.profile else { return "Demo" }
+        switch profile.personType {
+        case 1: return "Class"
+        case 2: return "Teacher"
+        case 12: return "Parent"
+        default: return "Student"
+        }
+    }
+
+    /// The official Untis app in the App Store (id 926186904).
+    private static let rateURL = URL(string: "https://apps.apple.com/app/id926186904?action=write-review")
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 20) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(title)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(UntisPalette.title)
-                        Text(subtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(UntisPalette.subtitle)
-                    }
-                    Spacer()
-                    if let name = app.profile?.username {
-                        Menu {
-                            Button("Copy Username") {
-                                UIPasteboard.general.string = name
-                            }
-                        } label: {
-                            UntisIcon(asset: "untis_ic_more_vert", symbol: "ellipsis")
-                                .foregroundStyle(UntisPalette.navigationTint)
-                                .frame(width: 22, height: 22)
-                                .frame(width: 42, height: 42)
-                                .background(UntisPalette.timetableBackground.opacity(0.8), in: Circle())
-                        }
-                    }
-                }
-                .padding(22)
-                .background(UntisPalette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+            VStack(spacing: 14) {
+                accountCard
 
                 VStack(spacing: 0) {
-                    row(asset: "untis_ic_menu_info", title: "Options", action: onOptions)
-                    row(asset: "untis_ic_about_info", title: "About", action: onAbout)
+                    row(asset: "", symbol: "megaphone", title: "What's new", action: onWhatsNew)
+                    row(asset: "", symbol: "star.square", title: "Rate app") {
+                        if let url = Self.rateURL { openURL(url) }
+                    }
+                    Rectangle().fill(UntisPalette.separator).frame(height: 0.6).padding(.leading, 52)
+                    row(asset: "untis_ic_about_info", symbol: "info.circle", title: "About", action: onAbout)
                 }
-                .padding(.horizontal, 17)
                 .background(UntisPalette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 VStack(spacing: 0) {
                     if app.isLive {
-                        row(asset: "untis_ic_logout", title: "Log out") {
+                        row(asset: "untis_ic_logout", symbol: "rectangle.portrait.and.arrow.right", title: "Log out") {
                             showLogoutConfirmation = true
                         }
                     } else {
-                        row(asset: "untis_ic_profile", title: "Log in", action: onLogin)
+                        row(asset: "untis_ic_profile", symbol: "person.crop.circle", title: "Log in", action: onLogin)
                     }
                 }
-                .padding(.horizontal, 17)
                 .background(UntisPalette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .padding(.horizontal, 17)
-            .padding(.top, 14)
+            .padding(.horizontal, 13)
+            .padding(.top, 6)
             .padding(.bottom, 18)
         }
         .confirmationDialog("Log out?", isPresented: $showLogoutConfirmation, titleVisibility: .visible) {
@@ -860,22 +958,52 @@ private struct ProfileScreen: View {
         }
     }
 
-    private func row(asset: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 16) {
-                UntisIcon(asset: asset, symbol: "circle")
-                    .foregroundStyle(UntisPalette.navigationTint)
-                    .frame(width: 24, height: 24)
-                    .frame(width: 28)
+    private var accountCard: some View {
+        HStack(spacing: 12) {
+            Text(String(title.prefix(1)).uppercased())
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .frame(width: 38, height: 38)
+                .background(UntisPalette.subtitle, in: Circle())
+
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 19, weight: .regular))
                     .foregroundStyle(UntisPalette.title)
-                Spacer()
-                UntisIcon(asset: "untis_ic_arrow_right", symbol: "chevron.right")
-                    .foregroundStyle(UntisPalette.navigationTint)
-                    .frame(width: 16, height: 16)
+                    .lineLimit(1)
+                Text(role)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(hex: "#1C1C1E"))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1.5)
+                    .background(UntisPalette.subtitle, in: Capsule())
             }
-            .padding(.vertical, 19)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(UntisPalette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contextMenu {
+            if let name = app.profile?.username {
+                Button("Copy Username") { UIPasteboard.general.string = name }
+            }
+        }
+    }
+
+    private func row(asset: String, symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                UntisIcon(asset: asset, symbol: symbol)
+                    .foregroundStyle(UntisPalette.text)
+                    .frame(width: 24, height: 24)
+                Text(title)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(UntisPalette.title)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

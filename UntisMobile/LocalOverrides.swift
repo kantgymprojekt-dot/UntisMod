@@ -111,6 +111,11 @@ enum OverrideApplier {
             entry.endTime = periods[row].endTime
             entry.colorHex = lesson.subjectColorHex
             entry.isHidden = hidden
+            // Keep the classes and the left-to-right place of the lesson it replaces, so the card looks unchanged.
+            if let original = singles.first(where: { $0.startRow == row }) {
+                entry.classNames = original.classNames
+                entry.layoutOrder = original.layoutOrder
+            }
             result.append(entry)
         }
 

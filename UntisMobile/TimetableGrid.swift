@@ -19,16 +19,18 @@ struct TimetableGridView: View {
     let pageDates: (Int) -> [Date]
     /// Horizontal finger offset shared with the date strip.
     @Binding var dragX: CGFloat
+    /// Decides when a card shows its classes as an extra line.
+    var classLine = ClassLineRule()
 
     @State private var pinchBase: CGFloat = 1
     @State private var isPinching = false
 
     static let minZoom: CGFloat = 0.7
     static let maxZoom: CGFloat = 3.0
-    /// Vertical scale at zoom 1: a 45-minute period is 63 pt, like the Untis app. Breaks show as gaps.
-    static let pointsPerMinute: CGFloat = 1.4
+    /// Vertical scale at zoom 1: a 45-minute period is about 65 pt, like the Untis app. Breaks show as gaps.
+    static let pointsPerMinute: CGFloat = 1.45
     /// Space above the first period and below the last one (the tab bar inset comes from the safe area).
-    private static let topInset: CGFloat = 8
+    private static let topInset: CGFloat = 12
     private static let bottomInset: CGFloat = 20
 
     private var axis: TimeAxis {
@@ -85,6 +87,7 @@ struct TimetableGridView: View {
                     zoom: zoom,
                     showRooms: showRooms,
                     showSubjectColours: showSubjectColours,
+                    classLine: classLine,
                     onTap: onTap
                 )
                 .frame(width: dayWidth, height: CGFloat(axis.totalHeight), alignment: .topLeading)
@@ -93,13 +96,14 @@ struct TimetableGridView: View {
     }
 
     /// Start time at the top of each period, end time at its bottom, on the same scale as the cards.
+    /// When one period ends exactly when the next starts, the time is shown once, on the boundary.
     private func timeRail(_ axis: TimeAxis) -> some View {
-        ZStack(alignment: .topLeading) {
-            // TimeAxis builds exactly one row per period, in order.
-            ForEach(Array(axis.rows.enumerated()), id: \.offset) { index, row in
-                PeriodTimeCell(period: periods[index], height: CGFloat(row.height), zoom: zoom)
-                    .frame(width: timeColumnWidth, height: CGFloat(row.height), alignment: .topLeading)
-                    .offset(y: CGFloat(row.top))
+        let labels = TimeRailLabel.make(periods: periods, axis: axis, labelHeight: TimeRailLabel.height(zoom: zoom))
+        return ZStack(alignment: .topLeading) {
+            ForEach(labels) { label in
+                TimeRailLabel.label(label.text, zoom: zoom)
+                    .frame(width: timeColumnWidth, height: TimeRailLabel.height(zoom: zoom), alignment: .leading)
+                    .offset(y: label.top)
             }
         }
     }
@@ -184,12 +188,13 @@ private struct DayColumnView: View {
     let zoom: CGFloat
     let showRooms: Bool
     let showSubjectColours: Bool
+    let classLine: ClassLineRule
     let onTap: (TimetableEntry) -> Void
 
     /// Gap between side-by-side cards; each card is inset by half of it, so neighbouring days get the same gap.
-    static let horizontalGap: CGFloat = 3
-    /// Inset at the top and bottom of every card, inside its period range.
-    static let verticalInset: CGFloat = 1.5
+    static let horizontalGap: CGFloat = 3.5
+    /// Inset at the top and bottom of every card, inside its period range (touching periods get a 5 pt gap).
+    static let verticalInset: CGFloat = 2.5
 
     var body: some View {
         let positioned = EntryLayout.position(entries)
@@ -215,7 +220,8 @@ private struct DayColumnView: View {
                         size: CGSize(width: cardWidth, height: cardHeight),
                         zoom: zoom,
                         showRooms: showRooms,
-                        showSubjectColours: showSubjectColours
+                        showSubjectColours: showSubjectColours,
+                        classText: classLine.text(for: item.entry)
                     )
                     .frame(width: cardWidth, height: cardHeight)
                     .contentShape(Rectangle())
@@ -264,38 +270,64 @@ private struct CurrentTimeLine: View {
     }
 }
 
-// MARK: - Period label on the left
+// MARK: - Time labels on the left
 
-struct PeriodTimeCell: View {
-    let period: PeriodDefinition
-    /// Height of the period on screen.
-    let height: CGFloat
-    let zoom: CGFloat
+struct TimeRailLabel: Identifiable {
+    let id: Int
+    let text: String
+    /// Top of the label in grid coordinates.
+    let top: CGFloat
 
-    private var fontSize: CGFloat { 12.5 * min(max(zoom, 0.9), 1.25) }
-    private var labelHeight: CGFloat { ceil(fontSize * 1.25) }
+    static func fontSize(zoom: CGFloat) -> CGFloat { 12.5 * min(max(zoom, 0.9), 1.25) }
+    static func height(zoom: CGFloat) -> CGFloat { ceil(fontSize(zoom: zoom) * 1.25) }
 
-    var body: some View {
-        // Start time at the top of the period, end time at the bottom. Short periods show only the start.
-        let showsEnd = height >= labelHeight * 2 + 2
-
-        VStack(alignment: .leading, spacing: 0) {
-            label(period.startTime)
-            Spacer(minLength: 0)
-            if showsEnd { label(period.endTime) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func label(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: fontSize, weight: .medium))
+    static func label(_ value: String, zoom: CGFloat) -> some View {
+        Text(value)
+            .font(.system(size: fontSize(zoom: zoom), weight: .regular))
             .monospacedDigit()
             .foregroundStyle(UntisPalette.text)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .frame(height: labelHeight)
-            .padding(.leading, 4)
+            .padding(.leading, 5)
+    }
+
+    /// Start label top-aligned with the period, end label bottom-aligned. A time shared by two touching
+    /// periods appears once, centred on the boundary. A period too short for two labels shows only its start.
+    static func make(periods: [PeriodDefinition], axis: TimeAxis, labelHeight: CGFloat) -> [TimeRailLabel] {
+        var labels: [TimeRailLabel] = []
+        let rows = axis.rows
+        for (index, row) in rows.enumerated() where index < periods.count {
+            let touchesPrevious = index > 0 && rows[index - 1].endMinute == row.startMinute
+            if !touchesPrevious {
+                labels.append(TimeRailLabel(id: index * 2, text: periods[index].startTime, top: CGFloat(row.top)))
+            }
+
+            let touchesNext = index + 1 < rows.count && rows[index + 1].startMinute == row.endMinute
+            if touchesNext {
+                let top = max(0, CGFloat(row.bottom) - labelHeight / 2)
+                labels.append(TimeRailLabel(id: index * 2 + 1, text: periods[index].endTime, top: top))
+            } else if CGFloat(row.height) >= labelHeight * 2 + 2 {
+                labels.append(TimeRailLabel(id: index * 2 + 1, text: periods[index].endTime, top: CGFloat(row.bottom) - labelHeight))
+            }
+        }
+        return labels
+    }
+}
+
+// MARK: - Classes line on the cards
+
+/// Untis shows the classes of a lesson as an extra line, except where they are obvious: in a class
+/// timetable a lesson for just that class, and in a student's own timetable a lesson for a single class.
+struct ClassLineRule {
+    var ownClassName: String?
+    var hidesSingleClass = false
+
+    func text(for entry: TimetableEntry) -> String {
+        let names = entry.classNames.replacingOccurrences(of: ", ", with: ",")
+        guard !names.isEmpty else { return "" }
+        let single = !names.contains(",")
+        if single && (hidesSingleClass || names == ownClassName) { return "" }
+        return names
     }
 }
 
@@ -305,8 +337,8 @@ struct PeriodTimeCell: View {
 /// The font follows width and zoom (8–20 pt); when the lines do not fit the height, it shrinks a little
 /// and then lines drop out (room first, then teacher). The subject always stays.
 struct CardMetrics {
-    static let lineFactor: CGFloat = 1.2
-    static let verticalPadding: CGFloat = 4
+    static let lineFactor: CGFloat = 1.18
+    static let verticalPadding: CGFloat = 5
     static let minFont: CGFloat = 8
     static let maxFont: CGFloat = 20
 
@@ -315,9 +347,10 @@ struct CardMetrics {
 
     init(size: CGSize, zoom: CGFloat, wantedLines: Int) {
         let zoomScale = min(max(zoom, 0.85), 1.4)
-        // 1 in a wide column, down to 0.62 in a narrow one (week view, parallel lessons).
-        let widthScale = min(1, max(0.62, (size.width - 20) / 64))
-        let base = min(Self.maxFont, max(Self.minFont, 15 * zoomScale * widthScale))
+        // Like Untis, the text keeps one size in day view, even in narrow parallel cards; only very
+        // narrow cards (week view with parallel lessons) shrink, down to 0.62.
+        let widthScale = min(1, max(0.62, (size.width - 10) / 50))
+        let base = min(Self.maxFont, max(Self.minFont, 14 * zoomScale * widthScale))
         let available = max(0, size.height - Self.verticalPadding * 2)
 
         var chosenFont = base
@@ -335,8 +368,8 @@ struct CardMetrics {
     }
 }
 
-/// Card layout, top to bottom: teacher, subject, room. Single periods get the Untis "⋮" badge,
-/// lessons with notes the "i" badge.
+/// Card layout, top to bottom: teacher, subject, room, classes. As in Untis, the "⋮" badge marks a card
+/// whose content does not all fit (a line had to drop out), and the "i" badge a lesson with notes.
 struct LessonBlockView: View {
     let entry: TimetableEntry
     /// Size of the card on screen; text shrinks in narrow columns and lines drop out when they do not fit.
@@ -344,6 +377,8 @@ struct LessonBlockView: View {
     let zoom: CGFloat
     let showRooms: Bool
     let showSubjectColours: Bool
+    /// Classes line ("07A,07B,08A"), "" when Untis would not show it.
+    var classText: String = ""
 
     private var zoomScale: CGFloat { min(max(zoom, 0.85), 1.6) }
     private var isCancelled: Bool { entry.status == .cancelled }
@@ -352,8 +387,10 @@ struct LessonBlockView: View {
 
     private var hasTeacher: Bool { !entry.teacher.isEmpty }
     private var hasRoom: Bool { showRooms && !entry.room.isEmpty }
+    private var hasClasses: Bool { !classText.isEmpty }
+    private var wantedLines: Int { 1 + (hasTeacher ? 1 : 0) + (hasRoom ? 1 : 0) + (hasClasses ? 1 : 0) }
     private var metrics: CardMetrics {
-        CardMetrics(size: size, zoom: zoom, wantedLines: 1 + (hasTeacher ? 1 : 0) + (hasRoom ? 1 : 0))
+        CardMetrics(size: size, zoom: zoom, wantedLines: wantedLines)
     }
     private var fontSize: CGFloat { metrics.fontSize }
     private var lineHeight: CGFloat { fontSize * CardMetrics.lineFactor }
@@ -363,7 +400,8 @@ struct LessonBlockView: View {
     /// Struck-through original teacher / subject / room next to a change; kept readable.
     private var strikeFontSize: CGFloat { max(CardMetrics.minFont, fontSize * 0.6) }
 
-    private var showsMore: Bool { entry.span == 1 }
+    /// Some content (classes, room or teacher) did not fit; the detail page shows it all.
+    private var showsMore: Bool { metrics.lines < wantedLines }
     private var showsInfo: Bool { !entry.infoText.isEmpty }
     private var badgeSize: CGFloat { min(15, max(9, fontSize * 0.85)) }
     private static let badgeSpacing: CGFloat = 3
@@ -375,9 +413,9 @@ struct LessonBlockView: View {
         return CGFloat(count) * badgeSize + CGFloat(count - 1) * Self.badgeSpacing + Self.badgeInset
     }
 
-    private var barInset: CGFloat { isNarrow ? 3 : 5 }
-    private var barWidth: CGFloat { isNarrow ? 3 : 3.5 }
-    private var textLeading: CGFloat { barInset + barWidth + (isNarrow ? 3 : 5) }
+    private var barInset: CGFloat { isNarrow ? 2.5 : 3.5 }
+    private var barWidth: CGFloat { 3 }
+    private var textLeading: CGFloat { barInset + barWidth + (isNarrow ? 3.5 : 5.5) }
 
     private var cardFill: Color {
         isNormal && showSubjectColours ? SubjectColour.fill(entry.colorHex) : entry.status.fill
@@ -418,17 +456,24 @@ struct LessonBlockView: View {
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         let accent = entry.status.accent
         let lines = metrics.lines
-        // Top to bottom: teacher, subject, room. With little space the room drops first, then the teacher.
+        // Top to bottom: teacher, subject, room, classes. With little space the classes drop first,
+        // then the room, then the teacher. The subject always stays.
         let showsTeacher = hasTeacher && lines >= 2
-        let showsRoom = hasRoom && lines >= (showsTeacher ? 3 : 2)
+        let showsRoom = hasRoom && lines >= 1 + (showsTeacher ? 1 : 0) + 1
+        let showsClasses = hasClasses && lines >= 1 + (showsTeacher ? 1 : 0) + (showsRoom ? 1 : 0) + 1
 
         return VStack(alignment: .leading, spacing: 0) {
             if showsTeacher { teacherLine.frame(height: lineHeight) }
             subjectLine
                 .frame(height: lineHeight)
-                .padding(.trailing, showsRoom ? 0 : badgeReserve)
+                .padding(.trailing, showsRoom || showsClasses ? 0 : badgeReserve)
             if showsRoom {
                 roomLine
+                    .frame(height: lineHeight)
+                    .padding(.trailing, showsClasses ? 0 : badgeReserve)
+            }
+            if showsClasses {
+                classesLine
                     .frame(height: lineHeight)
                     .padding(.trailing, badgeReserve)
             }
@@ -507,6 +552,15 @@ struct LessonBlockView: View {
     }
 
     // MARK: Lines
+
+    private var classesLine: some View {
+        Text(classText)
+            .font(.system(size: fontSize, weight: .regular))
+            .strikethrough(isCancelled)
+            .foregroundStyle(primaryText)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
 
     private var teacherLine: some View {
         HStack(spacing: 3) {

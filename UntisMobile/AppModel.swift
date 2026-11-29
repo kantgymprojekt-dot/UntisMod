@@ -37,6 +37,8 @@ final class AppModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private var session: UntisSession?
     private var hasLoadedGrid = false
+    private var hasLoadedSubjects = false
+    private var subjectColours: [String: String] = [:]
 
     private static let profileKey = "untis.mobile.profile.v1"
     private static let elementKey = "untis.mobile.element.v1"
@@ -163,6 +165,7 @@ final class AppModel: ObservableObject {
 
         do {
             await loadGridIfNeeded()
+            await loadSubjectColoursIfNeeded()
 
             // The official app reads the REST view API, which includes teachers and exams.
             // If a school does not allow it, fall back to the JSON-RPC timetable.
@@ -180,7 +183,7 @@ final class AppModel: ObservableObject {
                 let derived = Self.derivePeriods(from: records)
                 if !derived.isEmpty { livePeriods = derived }
             }
-            weeks[mondayKey] = Self.convert(records, periods: livePeriods)
+            weeks[mondayKey] = Self.convert(records, periods: livePeriods, subjectColours: subjectColours)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -209,6 +212,20 @@ final class AppModel: ObservableObject {
             try await client.timetable($0, elementType: requested.type, elementId: requested.id, from: monday, to: friday)
         }
         return raw.enumerated().compactMap { Self.record(from: $0.element, offset: $0.offset) }
+    }
+
+    /// Subject colours from the school (`getSubjects`). Optional: a school may not allow it.
+    private func loadSubjectColoursIfNeeded() async {
+        guard !hasLoadedSubjects else { return }
+        hasLoadedSubjects = true
+        guard let subjects = try? await withSession({ try await client.subjects($0) }) else { return }
+        var colours: [String: String] = [:]
+        for subject in subjects {
+            guard let name = subject.name, !name.isEmpty,
+                  let colour = subject.backColor, SubjectColour.isValid(colour) else { continue }
+            colours[name] = colour.hasPrefix("#") ? colour : "#\(colour)"
+        }
+        subjectColours = colours
     }
 
     private func loadGridIfNeeded() async {
@@ -268,6 +285,8 @@ final class AppModel: ObservableObject {
         klassen = []
         klassenError = nil
         hasLoadedGrid = false
+        hasLoadedSubjects = false
+        subjectColours = [:]
         livePeriods = DefaultTimetable.periods
     }
 
@@ -291,14 +310,11 @@ final class AppModel: ObservableObject {
 
     // MARK: Conversion from the Untis JSON to display entries
 
-    private static let subjectPalette = ["#E5F0F7", "#FCE8E3", "#E3F5EC", "#FFF2D7", "#F0E9FA", "#E9EDF1"]
-
-    private static func colorHex(for subject: String) -> String {
-        var hash: UInt32 = 5381
-        for scalar in subject.unicodeScalars {
-            hash = (hash &* 33) &+ scalar.value
-        }
-        return subjectPalette[Int(hash % UInt32(subjectPalette.count))]
+    /// The lesson's own colour, else the colour the school gave the subject, else none.
+    private static func colorHex(for item: PeriodRecord, subjectColours: [String: String]) -> String {
+        if SubjectColour.isValid(item.colorHex) { return item.colorHex }
+        let first = item.subject.components(separatedBy: ", ").first ?? item.subject
+        return subjectColours[first] ?? ""
     }
 
     private static func joined(_ elements: [RawElement]?, long: Bool = false) -> String {
@@ -362,6 +378,9 @@ final class AppModel: ObservableObject {
         var originalRoom = ""
         var status: LessonStatus = .normal
         var info = ""
+        /// School-assigned colour, "" when the school set none (the card then keeps the grey bar).
+        var colorHex = ""
+        var layoutPosition = 0
     }
 
     private static func uniqueJoined(_ values: [String]) -> String {
@@ -403,6 +422,8 @@ final class AppModel: ObservableObject {
         record.originalSubject = uniqueJoined(subjects.map { $0.removedName })
         record.originalRoom = uniqueJoined(rooms.map { $0.removedName })
         record.info = item.notes.joined(separator: "\n")
+        record.colorHex = item.color
+        record.layoutPosition = item.layoutPosition
 
         // An exam period without a subject still shows its own name.
         if record.subject.isEmpty, !item.title.isEmpty { record.subject = item.title }
@@ -464,7 +485,11 @@ final class AppModel: ObservableObject {
         return record
     }
 
-    private static func convert(_ records: [PeriodRecord], periods: [PeriodDefinition]) -> [TimetableEntry] {
+    private static func convert(
+        _ records: [PeriodRecord],
+        periods: [PeriodDefinition],
+        subjectColours: [String: String]
+    ) -> [TimetableEntry] {
         let bounds = periods.map {
             (start: UntisCalendar.minutes(fromClock: $0.startTime), end: UntisCalendar.minutes(fromClock: $0.endTime))
         }
@@ -495,7 +520,8 @@ final class AppModel: ObservableObject {
             entry.infoText = item.info
             entry.startTime = item.startClock
             entry.endTime = item.endClock
-            entry.colorHex = colorHex(for: item.subject)
+            entry.colorHex = colorHex(for: item, subjectColours: subjectColours)
+            entry.layoutOrder = item.layoutPosition
 
             byDay[UntisCalendar.key(item.date), default: []].append(entry)
         }
