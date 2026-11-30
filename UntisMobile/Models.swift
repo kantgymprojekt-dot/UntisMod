@@ -469,6 +469,42 @@ enum UntisCalendar {
 
 // MARK: - Unified display model (demo lessons and live Untis data both become entries)
 
+/// One text line on a lesson card.
+enum EntryLine: String, Hashable {
+    case teacher, subject, room, classes, groups, info
+
+    /// Order for the demo week and lessons without server positions.
+    static let standard: [EntryLine] = [.teacher, .subject, .room, .classes]
+
+    /// Line for a resource type of the Untis REST API (`EntryResourceTypeEnum`).
+    init?(resourceType: String) {
+        switch resourceType {
+        case "TEACHER": self = .teacher
+        case "SUBJECT": self = .subject
+        case "ROOM": self = .room
+        case "CLASS": self = .classes
+        case "STUDENT_GROUP", "CLASS_STUDENT_GROUP": self = .groups
+        case "INFO": self = .info
+        default: return nil
+        }
+    }
+}
+
+/// `EntryIconEnum` values.
+enum EntryIcon {
+    static let notes = "NOTES"
+    static let homework = "HOMEWORK"
+    static let online = "ONLINE"
+    static let officeHour = "OFFICE_HOUR_REGISTRATION"
+
+    /// Icons for a lesson that only exists on this device (demo week or a local change).
+    static func local(infoText: String, keeping server: [String] = []) -> [String] {
+        var icons = server.filter { $0 != notes }
+        if !infoText.isEmpty { icons.append(notes) }
+        return icons
+    }
+}
+
 struct TimetableEntry: Identifiable, Hashable {
     var id: String
     var date: Date
@@ -493,7 +529,18 @@ struct TimetableEntry: Identifiable, Hashable {
     var endTime: String = ""
     var colorHex: String = "#E5F0F7"
     /// Left-to-right order among parallel lessons, as the Untis server lays them out (0 when unknown).
+    /// Together with `layoutWidth` and `layoutGroup` this is the server's own layout (`layoutStartPosition`).
     var layoutOrder: Int = 0
+    var layoutWidth: Int = 0
+    var layoutGroup: Int?
+
+    /// Card lines top to bottom, in the order the server sends its positions.
+    var lineOrder: [EntryLine] = EntryLine.standard
+    /// Student groups and info texts the server puts on the card as their own lines.
+    var groupNames: String = ""
+    var infoNames: String = ""
+    /// Untis card icons (EntryIconEnum): NOTES, HOMEWORK, ONLINE, OFFICE_HOUR_REGISTRATION.
+    var icons: [String] = []
 
     /// Edit mode only: an empty slot that can be filled, or a cancelled lesson the user hid.
     var isPlaceholder: Bool = false
@@ -512,6 +559,8 @@ struct TimetableEntry: Identifiable, Hashable {
             && originalTeacher == other.originalTeacher
             && originalRoom == other.originalRoom
             && infoText == other.infoText
+            && groupNames == other.groupNames
+            && icons == other.icons
             && isPlaceholder == other.isPlaceholder
             && isHidden == other.isHidden
     }
@@ -548,6 +597,7 @@ enum EntryBuilder {
                 entry.startTime = period.startTime
                 entry.endTime = period.endTime
                 entry.colorHex = lesson.subjectColorHex
+                entry.icons = EntryIcon.local(infoText: lesson.infoText)
                 entry.isHidden = hidden
                 result.append(entry)
             } else if isEditMode {
@@ -601,6 +651,38 @@ enum EntryLayout {
     /// widens right over sub-columns nobody else uses at that time, and lessons with the same period
     /// range that sit next to each other share their combined width equally.
     static func position(_ entries: [TimetableEntry]) -> [PositionedEntry] {
+        // Lessons with the server's layout are placed exactly like Untis does; the rest (demo week,
+        // edit-mode placeholders, old JSON-RPC data) use the local algorithm.
+        let server = entries.filter { $0.layoutGroup != nil && $0.layoutWidth > 0 }
+        let local = entries.filter { !($0.layoutGroup != nil && $0.layoutWidth > 0) }
+        return serverLayout(server) + localLayout(local)
+    }
+
+    /// Untis (`GridEntryGroup.calculateGroupColumnForGridEntries`): within one layout group the
+    /// narrowest lesson defines one column; a lesson's column is `layoutStartPosition / narrowest + 1`,
+    /// and the group is as many columns wide as its right-most lesson reaches.
+    static func serverLayout(_ entries: [TimetableEntry]) -> [PositionedEntry] {
+        var output: [PositionedEntry] = []
+        let groups = Dictionary(grouping: entries) { $0.layoutGroup ?? 0 }
+        for key in groups.keys.sorted() {
+            guard let members = groups[key], let narrowest = members.map(\.layoutWidth).min(), narrowest > 0 else { continue }
+            let starts = members.map { $0.layoutOrder / narrowest }
+            let widths = members.map { max(1, $0.layoutWidth / narrowest) }
+            let columns = max(1, zip(starts, widths).map { $0 + $1 }.max() ?? 1)
+            for (index, entry) in members.enumerated() {
+                output.append(PositionedEntry(
+                    entry: entry,
+                    column: starts[index],
+                    columns: columns,
+                    x: Double(starts[index]) / Double(columns),
+                    width: Double(min(widths[index], columns - starts[index])) / Double(columns)
+                ))
+            }
+        }
+        return output
+    }
+
+    static func localLayout(_ entries: [TimetableEntry]) -> [PositionedEntry] {
         // Same start: the server's left-to-right order first, then longer lessons first, then a stable id.
         let sorted = entries.sorted {
             ($0.startRow, $0.layoutOrder, -$0.span, $0.id) < ($1.startRow, $1.layoutOrder, -$1.span, $1.id)

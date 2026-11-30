@@ -37,6 +37,8 @@ enum UntisPalette {
     static let changeBorder = adaptive(light: "#00926D", dark: "#21C0A0")
     static let examBackground = adaptive(light: "#FFF7D9", dark: "#6C2B0B")
     static let examBorder = adaptive(light: "#9F532D", dark: "#FFB728")
+    /// `domain_state_change_highlight`: a new teacher / room on a changed lesson.
+    static let changeHighlight = adaptive(light: "#007D64", dark: "#21C0A0")
 
     /// The red current-time line and its dot.
     static let nowLine = Color(hex: "#F2382F")
@@ -82,49 +84,6 @@ enum SubjectColour {
     static func isValid(_ hex: String) -> Bool {
         let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
         return (digits.count == 6 || digits.count == 8) && digits.allSatisfy(\.isHexDigit)
-    }
-
-    /// Accent bar colour: the subject's hue made strong enough to read as a colour on the card.
-    /// Near-grey colours keep the neutral Untis bar.
-    static func bar(_ hex: String) -> Color {
-        guard isValid(hex) else { return UntisPalette.lessonBar }
-        let base = UIColor(hexString: hex)
-        var hue: CGFloat = 0
-        var saturation: CGFloat = 0
-        var brightness: CGFloat = 0
-        var alpha: CGFloat = 1
-        guard base.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha),
-              saturation >= 0.08 else { return UntisPalette.lessonBar }
-
-        let strong = min(1, max(0.55, saturation * 4))
-        return Color(uiColor: UIColor { traits in
-            let dark = traits.userInterfaceStyle == .dark
-            return UIColor(hue: hue, saturation: strong, brightness: dark ? 0.92 : 0.74, alpha: 1)
-        })
-    }
-
-    /// Card background: the (pastel) subject colour in light mode. Dark mode keeps the Untis slate
-    /// card so the white text stays readable.
-    static func fill(_ hex: String) -> Color {
-        guard isValid(hex) else { return UntisPalette.lessonBackground }
-        let light = UIColor(hexString: hex)
-        // Dark text (#414D55) needs a light background for 4.5:1 contrast; strong colours keep the neutral card.
-        guard relativeLuminance(light) >= 0.5 else { return UntisPalette.lessonBackground }
-        return Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor(hexString: "#62707E") : light
-        })
-    }
-
-    private static func relativeLuminance(_ color: UIColor) -> CGFloat {
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 1
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        func linear(_ value: CGFloat) -> CGFloat {
-            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
     }
 }
 

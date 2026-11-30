@@ -111,10 +111,16 @@ enum OverrideApplier {
             entry.endTime = periods[row].endTime
             entry.colorHex = lesson.subjectColorHex
             entry.isHidden = hidden
-            // Keep the classes and the left-to-right place of the lesson it replaces, so the card looks unchanged.
+            // Keep what the editor does not change from the lesson it replaces (classes, groups, line order,
+            // server icons), so the card looks unchanged. The server layout is not copied: the change
+            // replaces every lesson of that period, so it gets the full width.
+            entry.icons = EntryIcon.local(infoText: lesson.infoText)
             if let original = singles.first(where: { $0.startRow == row }) {
                 entry.classNames = original.classNames
+                entry.groupNames = original.groupNames
+                entry.lineOrder = original.lineOrder
                 entry.layoutOrder = original.layoutOrder
+                entry.icons = EntryIcon.local(infoText: lesson.infoText, keeping: original.icons)
             }
             result.append(entry)
         }

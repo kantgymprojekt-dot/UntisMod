@@ -310,9 +310,11 @@ final class AppModel: ObservableObject {
 
     // MARK: Conversion from the Untis JSON to display entries
 
-    /// The lesson's own colour, else the colour the school gave the subject, else none.
+    /// REST data: the entry's own colour, exactly as Untis uses it (none = the default white bar).
+    /// JSON-RPC data has no colour, so the subject colour from `getSubjects` stands in.
     private static func colorHex(for item: PeriodRecord, subjectColours: [String: String]) -> String {
         if SubjectColour.isValid(item.colorHex) { return item.colorHex }
+        if item.hasServerColour { return "" }
         let first = item.subject.components(separatedBy: ", ").first ?? item.subject
         return subjectColours[first] ?? ""
     }
@@ -381,6 +383,14 @@ final class AppModel: ObservableObject {
         /// School-assigned colour, "" when the school set none (the card then keeps the grey bar).
         var colorHex = ""
         var layoutPosition = 0
+        var layoutWidth = 0
+        var layoutGroup: Int?
+        var lineOrder: [EntryLine] = EntryLine.standard
+        var groupNames = ""
+        var infoNames = ""
+        var icons: [String] = []
+        /// True when the colour came from the server entry (REST); no subject-colour fallback then.
+        var hasServerColour = false
     }
 
     private static func uniqueJoined(_ values: [String]) -> String {
@@ -401,15 +411,33 @@ final class AppModel: ObservableObject {
             endClock: item.endClock
         )
 
-        func elements(_ type: String) -> [RestElement] { item.elements.filter { $0.type == type } }
-        func changed(_ list: [RestElement]) -> Bool {
-            list.contains { !$0.removedName.isEmpty || ["CHANGED", "SUBSTITUTED", "SUBSTITUTION", "ADDITIONAL"].contains($0.status) }
-        }
+        func elements(_ types: String...) -> [RestElement] { item.elements.filter { types.contains($0.type) } }
+        func changed(_ list: [RestElement]) -> Bool { list.contains { $0.isChanged } }
 
         let teachers = elements("TEACHER")
         let subjects = elements("SUBJECT")
         let rooms = elements("ROOM")
         let classes = elements("CLASS")
+        let groups = elements("STUDENT_GROUP", "CLASS_STUDENT_GROUP")
+        let infos = elements("INFO")
+
+        // Card lines in the server's position order (each non-empty position is one line).
+        var order: [EntryLine] = []
+        for line in item.lines {
+            guard let kind = line.lazy.compactMap({ EntryLine(resourceType: $0.type) }).first,
+                  !order.contains(kind) else { continue }
+            order.append(kind)
+        }
+        if !order.isEmpty {
+            if !order.contains(.subject) { order.append(.subject) }
+            record.lineOrder = order
+        }
+        record.groupNames = uniqueJoined(groups.map { $0.name })
+        record.infoNames = uniqueJoined(infos.map { $0.name })
+        record.icons = item.icons
+        record.layoutWidth = item.layoutWidth
+        record.layoutGroup = item.layoutGroup
+        record.hasServerColour = true
 
         record.teacher = uniqueJoined(teachers.map { $0.name })
         record.teacherLong = uniqueJoined(teachers.map { $0.longName })
@@ -432,12 +460,13 @@ final class AppModel: ObservableObject {
         let roomChanged = changed(rooms)
         let subjectChanged = changed(subjects)
 
+        // Same priority as the Untis card colours: cancelled, then exam, then changed / additional.
+        // Only the entry status decides; changed resources just pick room change vs substitution.
         if item.status == "CANCELLED" {
             record.status = .cancelled
         } else if item.type == "EXAM" {
             record.status = .exam
-        } else if item.status == "IRREGULAR" || item.status == "CHANGED" || item.status == "ADDITIONAL"
-                    || teacherChanged || roomChanged || subjectChanged {
+        } else if item.status == "CHANGED" || item.status == "ADDITIONAL" {
             record.status = (roomChanged && !teacherChanged && !subjectChanged) ? .roomChange : .substitution
         }
         return record
@@ -522,6 +551,13 @@ final class AppModel: ObservableObject {
             entry.endTime = item.endClock
             entry.colorHex = colorHex(for: item, subjectColours: subjectColours)
             entry.layoutOrder = item.layoutPosition
+            entry.layoutWidth = item.layoutWidth
+            entry.layoutGroup = item.layoutGroup
+            entry.lineOrder = item.lineOrder
+            entry.groupNames = item.groupNames
+            entry.infoNames = item.infoNames
+            // JSON-RPC data has no icons; there a note stands for the "i" like before.
+            entry.icons = item.hasServerColour ? item.icons : EntryIcon.local(infoText: item.info)
 
             byDay[UntisCalendar.key(item.date), default: []].append(entry)
         }

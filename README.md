@@ -44,9 +44,14 @@ Icons (`Assets.xcassets/untis_ic_*`, converted from the 6.8.3 vector drawables t
 - **Swipe** left or right to move by one page: one school day in Day view, the shown number of days in 2/3 Days, one week in Week view. Weekends are skipped. Pull down to refresh.
 - **Pinch** to zoom (70 % – 300 %). The zoom level is saved. The menu also has Zoom in / out / Reset.
 - The grid is **time-proportional** like Untis (1.4 pt per minute at 100 %), so breaks show as gaps. Start times sit at the top of each period and end times at the bottom.
-- **Cards** show, top to bottom, teacher, subject, room and, for lessons shared by several classes, the classes (`ClassLineRule`). Text keeps one size in day view and only shrinks in very narrow cards; when space runs out the classes drop first, then the room, then the teacher (`CardMetrics`). As in Untis, the **⋮** badge marks a card where a line had to drop out, and the **i** badge a lesson with notes.
-- **Subject colours** (on by default, ⋮ menu → Options → Show subject colours) come from the school: the lesson's REST `color`, else the subject's `backColor` from `getSubjects`. Lessons without a school colour keep the grey bar.
-- Parallel lessons are ordered left to right as the server lays them out (`layoutStartPosition`); the detail page tabs follow the same order.
+- **Cards** follow the Untis `PeriodCell` rules (studied in the decoded 6.8.3 app):
+  - **Lines:** one text line per non-empty server position 1–7, in server order (for a class timetable: teacher, subject, room, classes), with the first line bold. Lines that do not fit are cut from the bottom, and then the **⋮** glyph appears (`CardMetrics`).
+  - **Changes:** a changed teacher or room shows only the new name, highlighted (`domain_state_change_highlight`). A resource removed without a replacement is struck through.
+  - **Icons:** the server's `icons` (NOTES, HOMEWORK, ONLINE, OFFICE_HOUR_REGISTRATION) appear in the bottom-right corner.
+  - **Colour bar:** 4 pt wide and fully rounded, in the lesson's `color`, or white when there is none or the option is off. It is 50 % opaque in dark mode and 100 % in light mode. The card background is never tinted.
+- **Status** comes from the entry's status only: CANCELLED, then EXAM, then CHANGED / ADDITIONAL (change colours), else regular.
+- **Parallel lessons** use the server layout like Untis (`layoutGroup`, `layoutStartPosition`, `layoutWidth`): the narrowest lesson in a group is one column. The timetable is requested with `layout=PRIORITY`, as Untis does. Lessons without server layout (demo week, local changes) use the local algorithm (`EntryLayout`). The detail page tabs follow the same left-to-right order.
+- **Subject colours** (on by default, ⋮ menu → Options → Show subject colours): JSON-RPC data has no colour, so there the subject's `backColor` from `getSubjects` is used.
 - **Home** shows the school name, **My events** (upcoming exams from the loaded weeks) and **Contact hours** (not loaded from the school; always empty). **Profile** shows the account card, What's new, Rate app (opens Untis in the App Store), About and Log out. **Options** is in the timetable's ⋮ menu.
 - A **red line** marks the current time in today's column.
 - **Cancelled** lessons get a red outline, a hatch pattern and strikethrough. **Exams** get a brown/amber outline with the exam icon. **Changes** (substitution, room change) get a green outline with the original value struck through.

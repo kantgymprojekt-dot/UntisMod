@@ -135,32 +135,50 @@ struct RawPeriod: Decodable {
 
 // MARK: - REST timetable model (tolerant parsing, the server schema differs slightly between schools)
 
+/// One resource of a grid entry (`EntryResourcePairDto`: `current` plus the `removed` one it replaced).
 struct RestElement {
+    /// TEACHER, SUBJECT, ROOM, CLASS, STUDENT_GROUP, CLASS_STUDENT_GROUP, INFO, RESOURCE, DEPARTMENT
     var type: String
+    /// ADDED, REGULAR or REMOVED
     var status: String
     var shortName: String
     var longName: String
     var displayName: String
+    var displayNameLabel: String
     var removedName: String
 
-    var name: String { shortName.isEmpty ? displayName : shortName }
+    /// Same choice as Untis: the display name when the school labels it ALTERNATENAME, else the short name.
+    var name: String {
+        if displayNameLabel == "ALTERNATENAME", !displayName.isEmpty { return displayName }
+        return shortName.isEmpty ? displayName : shortName
+    }
+
+    var isChanged: Bool { !removedName.isEmpty || status == "ADDED" || status == "REMOVED" }
 }
 
 struct RestPeriod {
     var date: Date
     var startClock: String
     var endClock: String
+    /// GridEntryTypeEnum, e.g. NORMAL_TEACHING_PERIOD, EXAM, ADDITIONAL_PERIOD
     var type: String
+    /// GridEntryStatusEnum: REGULAR, CHANGED, ADDITIONAL, CANCELLED
     var status: String
     var statusDetail: String
     var title: String
     var notes: [String]
     var elements: [RestElement]
+    /// The card's text lines: the non-empty positions 1–7, in order (Untis draws them top to bottom).
+    var lines: [[RestElement]]
     var layoutId: String
     /// Colour the school gave this lesson ("" when none), e.g. "#f49f25".
     var color: String
-    /// Server-side horizontal position among parallel lessons (left to right).
+    /// Server-side layout among parallel lessons: start and width in server units, and the group id.
     var layoutPosition: Int
+    var layoutWidth: Int
+    var layoutGroup: Int?
+    /// EntryIconEnum values: NOTES, HOMEWORK, ONLINE, OFFICE_HOUR_REGISTRATION
+    var icons: [String]
 
     static func parse(_ data: Data) throws -> [RestPeriod] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -181,20 +199,29 @@ struct RestPeriod {
                       let date = UntisCalendar.date(fromISO: String(start.prefix(10))) else { continue }
 
                 var elements: [RestElement] = []
-                // Untis has up to seven positions; classes often sit in 6 or 7.
+                var lines: [[RestElement]] = []
+                // Untis has seven positions; each non-empty one is one text line on the card.
                 for position in 1...7 {
+                    var line: [RestElement] = []
                     for item in (entry["position\(position)"] as? [[String: Any]]) ?? [] {
-                        let current = (item["current"] as? [String: Any]) ?? item
+                        let current = item["current"] as? [String: Any]
                         let removed = item["removed"] as? [String: Any]
+                        // A removed resource without a replacement still has a type and a name.
+                        let source = current ?? removed ?? item
                         let removedName = text(removed?["shortName"]).isEmpty ? text(removed?["displayName"]) : text(removed?["shortName"])
-                        elements.append(RestElement(
-                            type: text(current["type"]),
-                            status: text(current["status"]),
-                            shortName: text(current["shortName"]),
-                            longName: text(current["longName"]),
-                            displayName: text(current["displayName"]),
+                        line.append(RestElement(
+                            type: text(source["type"]),
+                            status: text(current?["status"] ?? removed?["status"]),
+                            shortName: current == nil ? "" : text(current?["shortName"]),
+                            longName: current == nil ? "" : text(current?["longName"]),
+                            displayName: current == nil ? "" : text(current?["displayName"]),
+                            displayNameLabel: text(source["displayNameLabel"]),
                             removedName: removedName
                         ))
+                    }
+                    if !line.isEmpty {
+                        lines.append(line)
+                        elements += line
                     }
                 }
 
@@ -214,9 +241,13 @@ struct RestPeriod {
                     title: text(entry["name"]),
                     notes: notes,
                     elements: elements,
+                    lines: lines,
                     layoutId: ((entry["ids"] as? [Any])?.first).map { "\($0)" } ?? "",
                     color: text(entry["color"]),
-                    layoutPosition: (entry["layoutStartPosition"] as? NSNumber)?.intValue ?? 0
+                    layoutPosition: (entry["layoutStartPosition"] as? NSNumber)?.intValue ?? 0,
+                    layoutWidth: (entry["layoutWidth"] as? NSNumber)?.intValue ?? 0,
+                    layoutGroup: (entry["layoutGroup"] as? NSNumber)?.intValue,
+                    icons: ((entry["icons"] as? [Any]) ?? []).compactMap { $0 as? String }
                 ))
             }
         }
@@ -357,7 +388,8 @@ final class UntisClient {
             URLQueryItem(name: "resources", value: String(resourceId)),
             URLQueryItem(name: "periodTypes", value: ""),
             URLQueryItem(name: "timetableType", value: resourceType == "STUDENT" ? "MY_TIMETABLE" : "STANDARD"),
-            URLQueryItem(name: "layout", value: "START_TIME")
+            // The Untis app asks for PRIORITY; the server's left-to-right layout depends on it.
+            URLQueryItem(name: "layout", value: "PRIORITY")
         ]
         guard let url = restURL(server: session.server, path: "/WebUntis/api/rest/view/v1/timetable/entries", query: query) else {
             throw UntisError.invalidURL

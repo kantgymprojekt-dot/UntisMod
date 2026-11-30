@@ -462,8 +462,15 @@ struct CardMetrics {
     }
 }
 
-/// Card layout, top to bottom: teacher, subject, room, classes. As in Untis, the "⋮" badge marks a card
-/// whose content does not all fit (a line had to drop out), and the "i" badge a lesson with notes.
+/// Lesson card, built after the Untis `PeriodCell`:
+/// - The text lines follow the server's positions. For a class timetable that is teacher, subject, room,
+///   classes. The first line is bold.
+/// - Lines that do not fit are cut from the bottom, and then the "⋮" glyph appears.
+/// - A changed resource shows only its new name, highlighted. One that was removed without a
+///   replacement is struck through.
+/// - On the left is a 4 pt rounded bar in the lesson colour (white when the school set none),
+///   50 % opaque in dark mode and 100 % in light mode. The card background is never tinted.
+/// - The server's icons (notes, homework, online, office hour) sit in the bottom-right corner.
 struct LessonBlockView: View {
     let entry: TimetableEntry
     /// Size of the card on screen; text shrinks in narrow columns and lines drop out when they do not fit.
@@ -471,53 +478,95 @@ struct LessonBlockView: View {
     let zoom: CGFloat
     let showRooms: Bool
     let showSubjectColours: Bool
-    /// Classes line ("07A,07B,08A"), "" when Untis would not show it.
+    /// Classes line ("07A,07B,08A"), "" when it is not shown.
     var classText: String = ""
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private struct Line: Identifiable {
+        let id: EntryLine
+        let text: String
+        /// New resource replacing another one (Untis status ADDED): highlighted.
+        var isChange = false
+        /// Removed resource without a replacement: struck through.
+        var isRemoved = false
+    }
 
     private var zoomScale: CGFloat { min(max(zoom, 0.85), 1.6) }
     private var isCancelled: Bool { entry.status == .cancelled }
     private var isNormal: Bool { entry.status == .normal }
     private var isNarrow: Bool { size.width < 60 }
 
-    private var hasTeacher: Bool { !entry.teacher.isEmpty }
-    private var hasRoom: Bool { showRooms && !entry.room.isEmpty }
-    private var hasClasses: Bool { !classText.isEmpty }
-    private var wantedLines: Int { 1 + (hasTeacher ? 1 : 0) + (hasRoom ? 1 : 0) + (hasClasses ? 1 : 0) }
+    private var lines: [Line] {
+        var result: [Line] = []
+        for kind in entry.lineOrder {
+            let line: Line?
+            switch kind {
+            case .teacher: line = resourceLine(kind, entry.teacher, original: entry.originalTeacher)
+            case .subject:
+                line = resourceLine(kind, entry.subject, original: entry.originalSubject) ?? Line(id: kind, text: "—")
+            case .room: line = showRooms ? resourceLine(kind, entry.room, original: entry.originalRoom) : nil
+            case .classes: line = classText.isEmpty ? nil : Line(id: kind, text: classText)
+            case .groups: line = entry.groupNames.isEmpty ? nil : Line(id: kind, text: entry.groupNames)
+            case .info: line = entry.infoNames.isEmpty ? nil : Line(id: kind, text: entry.infoNames)
+            }
+            if let line { result.append(line) }
+        }
+        return result
+    }
+
+    private func resourceLine(_ kind: EntryLine, _ current: String, original: String) -> Line? {
+        if !current.isEmpty {
+            return Line(id: kind, text: current, isChange: !original.isEmpty && original != current)
+        }
+        if !original.isEmpty { return Line(id: kind, text: original, isRemoved: true) }
+        return nil
+    }
+
     private var metrics: CardMetrics {
-        CardMetrics(size: size, zoom: zoom, wantedLines: wantedLines)
+        CardMetrics(size: size, zoom: zoom, wantedLines: max(1, lines.count))
     }
     private var fontSize: CGFloat { metrics.fontSize }
     private var lineHeight: CGFloat { fontSize * CardMetrics.lineFactor }
     /// Never shrink a line below 8 pt; past that it is truncated with "…".
     private var minScale: CGFloat { min(1, max(0.6, CardMetrics.minFont / fontSize)) }
 
-    /// Struck-through original teacher / subject / room next to a change; kept readable.
-    private var strikeFontSize: CGFloat { max(CardMetrics.minFont, fontSize * 0.6) }
+    /// Untis shows the "⋮" glyph when the text does not fit the card.
+    private var showsMore: Bool { metrics.lines < lines.count && size.width - 4 > 6 }
 
-    /// Some content (classes, room or teacher) did not fit; the detail page shows it all.
-    private var showsMore: Bool { metrics.lines < wantedLines }
-    private var showsInfo: Bool { !entry.infoText.isEmpty }
+    /// The server's icons (`EntryIconEnum`) with the Untis timetable glyphs.
+    private var iconGlyphs: [(asset: String, symbol: String)] {
+        var seen = Set<String>()
+        return entry.icons.filter { seen.insert($0).inserted }.compactMap { icon in
+            switch icon {
+            case EntryIcon.notes: return ("untis_ic_timetable_additional_info", "info.circle.fill")
+            case EntryIcon.homework: return ("untis_ic_timetable_homework", "book")
+            case EntryIcon.online: return ("untis_ic_timetable_online_lesson", "video")
+            case EntryIcon.officeHour: return ("untis_ic_timetable_clock_badge", "clock")
+            default: return nil
+            }
+        }
+    }
+
     private var badgeSize: CGFloat { min(15, max(9, fontSize * 0.85)) }
     private static let badgeSpacing: CGFloat = 3
     private static let badgeInset: CGFloat = 4
     /// Space the last text line leaves free for the badges in the bottom-right corner.
     private var badgeReserve: CGFloat {
-        let count = (showsMore ? 1 : 0) + (showsInfo ? 1 : 0)
+        let count = iconGlyphs.count + (showsMore ? 1 : 0)
         guard count > 0 else { return 0 }
         return CGFloat(count) * badgeSize + CGFloat(count - 1) * Self.badgeSpacing + Self.badgeInset
     }
 
+    /// Untis `PeriodColor`: 4 dp wide, fully rounded.
+    private static let barWidth: CGFloat = 4
     private var barInset: CGFloat { isNarrow ? 2.5 : 3.5 }
-    private var barWidth: CGFloat { 3 }
-    private var textLeading: CGFloat { barInset + barWidth + (isNarrow ? 3.5 : 5.5) }
+    private var textLeading: CGFloat { barInset + Self.barWidth + (isNarrow ? 3 : 5) }
 
-    private var cardFill: Color {
-        isNormal && showSubjectColours ? SubjectColour.fill(entry.colorHex) : entry.status.fill
-    }
-
+    /// The lesson colour, or white (`GridColors.DEFAULT_GRID_COLOR`) when there is none or the option is off.
     private var barColour: Color {
-        guard isNormal else { return entry.status.accent }
-        return showSubjectColours ? SubjectColour.bar(entry.colorHex) : UntisPalette.lessonBar
+        let hex = showSubjectColours && SubjectColour.isValid(entry.colorHex) ? entry.colorHex : "#FFFFFF"
+        return Color(hex: hex).opacity(colorScheme == .dark ? 0.5 : 1)
     }
 
     private var primaryText: Color {
@@ -525,14 +574,6 @@ struct LessonBlockView: View {
         case .normal: return UntisPalette.lessonTitle
         case .cancelled: return UntisPalette.cancelledText
         default: return UntisPalette.title
-        }
-    }
-
-    private var secondaryText: Color {
-        switch entry.status {
-        case .normal: return UntisPalette.lessonSubtitle
-        case .cancelled: return UntisPalette.cancelledText.opacity(0.85)
-        default: return UntisPalette.title.opacity(0.8)
         }
     }
 
@@ -549,27 +590,13 @@ struct LessonBlockView: View {
     private var card: some View {
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         let accent = entry.status.accent
-        let lines = metrics.lines
-        // Top to bottom: teacher, subject, room, classes. With little space the classes drop first,
-        // then the room, then the teacher. The subject always stays.
-        let showsTeacher = hasTeacher && lines >= 2
-        let showsRoom = hasRoom && lines >= 1 + (showsTeacher ? 1 : 0) + 1
-        let showsClasses = hasClasses && lines >= 1 + (showsTeacher ? 1 : 0) + (showsRoom ? 1 : 0) + 1
+        let visible = Array(lines.prefix(metrics.lines))
 
         return VStack(alignment: .leading, spacing: 0) {
-            if showsTeacher { teacherLine.frame(height: lineHeight) }
-            subjectLine
-                .frame(height: lineHeight)
-                .padding(.trailing, showsRoom || showsClasses ? 0 : badgeReserve)
-            if showsRoom {
-                roomLine
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, line in
+                text(line, bold: index == 0)
                     .frame(height: lineHeight)
-                    .padding(.trailing, showsClasses ? 0 : badgeReserve)
-            }
-            if showsClasses {
-                classesLine
-                    .frame(height: lineHeight)
-                    .padding(.trailing, badgeReserve)
+                    .padding(.trailing, index == visible.count - 1 ? badgeReserve : 0)
             }
             Spacer(minLength: 0)
         }
@@ -577,7 +604,7 @@ struct LessonBlockView: View {
         .padding(.trailing, 3)
         .padding(.vertical, CardMetrics.verticalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(cardFill)
+        .background(entry.status.fill)
         .overlay {
             if isCancelled {
                 DiagonalHatch(spacing: 7)
@@ -586,10 +613,9 @@ struct LessonBlockView: View {
             }
         }
         .overlay(alignment: .leading) {
-            // Inset rounded bar on the left edge, like the Untis app.
-            RoundedRectangle(cornerRadius: barWidth / 2, style: .continuous)
+            Capsule(style: .continuous)
                 .fill(barColour)
-                .frame(width: barWidth)
+                .frame(width: Self.barWidth)
                 .padding(.vertical, 4)
                 .padding(.leading, barInset)
         }
@@ -606,13 +632,23 @@ struct LessonBlockView: View {
         }
     }
 
-    /// Bottom-right corner: "i" when the lesson has notes, "⋮" on every single period.
+    private func text(_ line: Line, bold: Bool) -> some View {
+        Text(line.text)
+            .font(.system(size: fontSize, weight: bold ? .bold : .regular))
+            .strikethrough(isCancelled || line.isRemoved)
+            .foregroundStyle(line.isChange ? UntisPalette.changeHighlight : primaryText)
+            .lineLimit(1)
+            .minimumScaleFactor(line.id == .classes ? 1 : minScale)
+            .truncationMode(.tail)
+    }
+
+    /// Bottom-right corner: the server's icons, then "⋮" when the text does not fit.
     @ViewBuilder
     private var badges: some View {
-        if showsInfo || showsMore {
-            // The Untis timetable glyphs (untis_ic_timetable_additional_info / _more), grey #8A96A1.
+        let glyphs = iconGlyphs
+        if !glyphs.isEmpty || showsMore {
             HStack(spacing: Self.badgeSpacing) {
-                if showsInfo { badge(asset: "untis_ic_timetable_additional_info", symbol: "info.circle.fill") }
+                ForEach(glyphs, id: \.asset) { glyph in badge(asset: glyph.asset, symbol: glyph.symbol) }
                 if showsMore { badge(asset: "untis_ic_timetable_more", symbol: "ellipsis") }
             }
             .padding(.trailing, Self.badgeInset)
@@ -643,85 +679,6 @@ struct LessonBlockView: View {
                 .padding(3)
         default:
             EmptyView()
-        }
-    }
-
-    // MARK: Lines
-
-    private var classesLine: some View {
-        Text(classText)
-            .font(.system(size: fontSize, weight: .regular))
-            .strikethrough(isCancelled)
-            .foregroundStyle(primaryText)
-            .lineLimit(1)
-            .truncationMode(.tail)
-    }
-
-    private var teacherLine: some View {
-        HStack(spacing: 3) {
-            Text(entry.teacher.isEmpty ? "—" : entry.teacher)
-                .font(.system(size: fontSize, weight: .bold))
-                .strikethrough(isCancelled)
-                .foregroundStyle(primaryText)
-                .lineLimit(1)
-                .minimumScaleFactor(minScale)
-                .layoutPriority(1)
-            if entry.status == .substitution, !entry.originalTeacher.isEmpty, entry.originalTeacher != entry.teacher {
-                Text(entry.originalTeacher)
-                    .font(.system(size: strikeFontSize, weight: .regular))
-                    .strikethrough()
-                    .foregroundStyle(secondaryText.opacity(0.7))
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private var subjectLine: some View {
-        HStack(spacing: 3) {
-            Text(entry.subject.isEmpty ? "—" : entry.subject)
-                .font(.system(size: fontSize, weight: .regular))
-                .strikethrough(isCancelled)
-                .foregroundStyle(primaryText)
-                .lineLimit(1)
-                .minimumScaleFactor(minScale)
-                .layoutPriority(1)
-            if entry.status == .substitution, !entry.originalSubject.isEmpty, entry.originalSubject != entry.subject {
-                Text(entry.originalSubject)
-                    .font(.system(size: strikeFontSize, weight: .regular))
-                    .strikethrough()
-                    .foregroundStyle(secondaryText.opacity(0.7))
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var roomLine: some View {
-        if entry.status == .roomChange {
-            HStack(spacing: 3) {
-                Text(entry.room)
-                    .font(.system(size: fontSize * 0.85, weight: .bold))
-                    .foregroundStyle(Color.black.opacity(0.88))
-                    .lineLimit(1)
-                    .minimumScaleFactor(minScale)
-                    .padding(.horizontal, 3)
-                    .background(UntisPalette.changeBorder, in: RoundedRectangle(cornerRadius: 2))
-                    .layoutPriority(1)
-                if !entry.originalRoom.isEmpty, entry.originalRoom != entry.room {
-                    Text(entry.originalRoom)
-                        .font(.system(size: strikeFontSize, weight: .regular))
-                        .strikethrough()
-                        .foregroundStyle(secondaryText.opacity(0.7))
-                        .lineLimit(1)
-                }
-            }
-        } else {
-            Text(entry.room)
-                .font(.system(size: fontSize, weight: .regular))
-                .strikethrough(isCancelled)
-                .foregroundStyle(primaryText)
-                .lineLimit(1)
-                .minimumScaleFactor(minScale)
         }
     }
 }

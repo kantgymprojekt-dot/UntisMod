@@ -19,3 +19,5 @@ Reference/*.xapk
 Reference/xapk_extracted/
 Reference/decoded/
 Reference/tools/apktool.jar
+Reference/decoded_full/
+Reference/scratch/
