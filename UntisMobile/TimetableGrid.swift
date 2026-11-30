@@ -610,9 +610,10 @@ struct LessonBlockView: View {
     @ViewBuilder
     private var badges: some View {
         if showsInfo || showsMore {
+            // The Untis timetable glyphs (untis_ic_timetable_additional_info / _more), grey #8A96A1.
             HStack(spacing: Self.badgeSpacing) {
-                if showsInfo { badge(asset: "untis_ic_info_filled", symbol: "info.circle.fill") }
-                if showsMore { badge(asset: "untis_ic_more_vert", symbol: "ellipsis") }
+                if showsInfo { badge(asset: "untis_ic_timetable_additional_info", symbol: "info.circle.fill") }
+                if showsMore { badge(asset: "untis_ic_timetable_more", symbol: "ellipsis") }
             }
             .padding(.trailing, Self.badgeInset)
             .padding(.bottom, Self.badgeInset)
@@ -621,7 +622,7 @@ struct LessonBlockView: View {
 
     private func badge(asset: String, symbol: String) -> some View {
         UntisIcon(asset: asset, symbol: symbol)
-            .foregroundStyle(Color.white.opacity(0.9))
+            .foregroundStyle(UntisPalette.badgeGlyph)
             .frame(width: badgeSize * 0.66, height: badgeSize * 0.66)
             .frame(width: badgeSize, height: badgeSize)
             .background(UntisPalette.badgeBackground.opacity(0.4), in: RoundedRectangle(cornerRadius: 3, style: .continuous))

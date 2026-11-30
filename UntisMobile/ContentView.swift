@@ -304,7 +304,7 @@ struct ContentView: View {
             // Untis: small centred title, no buttons.
             Text("Profile")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(UntisPalette.text)
+                .foregroundStyle(UntisPalette.navigationTitle)
                 .frame(maxWidth: .infinity)
                 .frame(height: 57)
                 .padding(.top, 3)
@@ -331,7 +331,7 @@ struct ContentView: View {
                     UntisIcon(asset: "untis_ic_arrow_down_small", symbol: "chevron.down")
                         .frame(width: 15, height: 15)
                 }
-                .foregroundStyle(UntisPalette.text)
+                .foregroundStyle(UntisPalette.navigationTitle)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
@@ -393,7 +393,7 @@ struct ContentView: View {
             Button {
                 activeSheet = AppSheet(kind: .options)
             } label: {
-                Label("Options", systemImage: "gearshape")
+                UntisLabel("Options", icon: "untis_ic_cogwheel")
             }
 
             Button {
@@ -771,13 +771,13 @@ private struct HomeScreen: View {
                         NavigationLink {
                             EventsPage(events: events(), showRooms: showRooms)
                         } label: {
-                            HomeRow(asset: "untis_ic_examination", symbol: "doc.text", title: "My events")
+                            HomeRow(asset: "untis_ic_homework", symbol: "doc.text", title: "My events")
                         }
                         Rectangle().fill(UntisPalette.separator).frame(height: 0.6).padding(.leading, 14)
                         NavigationLink {
                             ContactHoursPage()
                         } label: {
-                            HomeRow(asset: "untis_ic_teacher", symbol: "person.wave.2", title: "Contact hours")
+                            HomeRow(asset: "untis_ic_contact_hour", symbol: "person.wave.2", title: "Contact hours")
                         }
                     }
                     .buttonStyle(.plain)
@@ -925,8 +925,8 @@ private struct ProfileScreen: View {
                 accountCard
 
                 VStack(spacing: 0) {
-                    row(asset: "", symbol: "megaphone", title: "What's new", action: onWhatsNew)
-                    row(asset: "", symbol: "star.square", title: "Rate app") {
+                    row(asset: "untis_ic_megaphone", symbol: "megaphone", title: "What's new", action: onWhatsNew)
+                    row(asset: "untis_ic_rateapp", symbol: "star.square", title: "Rate app") {
                         if let url = Self.rateURL { openURL(url) }
                     }
                     Rectangle().fill(UntisPalette.separator).frame(height: 0.6).padding(.leading, 52)

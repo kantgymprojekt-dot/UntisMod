@@ -13,3 +13,9 @@ xcuserdata/
 
 # Original Android APKs are not required for the iOS build; do not commit them.
 Reference/OriginalAPKParts/*.apk
+
+# Untis package, its decoded resources and the downloaded apktool (local reference only)
+Reference/*.xapk
+Reference/xapk_extracted/
+Reference/decoded/
+Reference/tools/apktool.jar

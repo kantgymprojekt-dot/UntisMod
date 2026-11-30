@@ -42,6 +42,10 @@ enum UntisPalette {
     static let nowLine = Color(hex: "#F2382F")
     /// Background of the small "⋮" and "i" badges on lesson cards.
     static let badgeBackground = adaptive(light: "#1F2A33", dark: "#000000")
+    /// Fill of the badge glyphs, as hard-coded in the Untis drawables.
+    static let badgeGlyph = Color(hex: "#8A96A1")
+    /// `untis_ui_navigation_title`: header titles such as "08B" and "Profile".
+    static let navigationTitle = adaptive(light: "#67747E", dark: "#919DA6")
 
     private static func adaptive(light: String, dark: String) -> Color {
         Color(uiColor: UIColor { traits in
