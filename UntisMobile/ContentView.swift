@@ -228,7 +228,6 @@ struct ContentView: View {
 
     @ViewBuilder
     private var timetableContent: some View {
-        if isEditMode { editModeBanner }
         if app.isLive, let message = app.errorMessage { errorBanner(message) }
         dateStrip
         timetableBody
@@ -369,6 +368,11 @@ struct ContentView: View {
 
     private var timetableMenu: some View {
         Menu {
+            // Edit Mode no longer shows a banner; this is how to leave it.
+            if isEditMode {
+                Button("Done editing") { isEditMode = false }
+            }
+
             if passcodes.hasPasscode {
                 Button("Enter code") { activeSheet = AppSheet(kind: .enterPasscode) }
             } else {
@@ -418,32 +422,6 @@ struct ContentView: View {
                 .frame(width: 30, height: 38)
         }
         .accessibilityLabel("More")
-    }
-
-    private var editModeBanner: some View {
-        HStack(spacing: 8) {
-            UntisIcon(asset: "untis_ic_edit", symbol: "pencil")
-                .foregroundStyle(UntisPalette.brand)
-                .frame(width: 15, height: 15)
-
-            Text("Edit Mode Active – Tap any lesson to edit")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(UntisPalette.title)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-
-            Spacer(minLength: 4)
-
-            Button("Done") { isEditMode = false }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(UntisPalette.brand)
-        }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9)
-        .background(UntisPalette.brand.opacity(0.08))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(UntisPalette.separator).frame(height: 0.6)
-        }
     }
 
     private func errorBanner(_ message: String) -> some View {

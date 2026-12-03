@@ -324,21 +324,30 @@ private struct DayColumnView: View {
                 }
             }
 
-            if UntisCalendar.calendar.isDateInToday(date) {
-                CurrentTimeLine(axis: axis, width: width)
-            }
+
+            CurrentTimeLine(
+                axis: axis,
+                width: width,
+                isToday: UntisCalendar.calendar.isDateInToday(date)
+            )
         }
         .frame(width: width, height: CGFloat(axis.totalHeight), alignment: .topLeading)
     }
 }
 
-// MARK: - Red line at the current time (today only)
+// MARK: - Current-time line, as in the Untis app (TimeLine.kt, TimetableTimeLine(modifier, isToday))
+//
+// Decoded from the 6.8.3 smali (p2p.d): a Row holding one Divider with weight 1, so it fills the column.
+// Today's column draws it 3 dp thick, every other visible day 1 dp thick (centred in the same 3 dp slot).
+// It is the app's orange (#FF6033) in light and dark mode. There is no dot.
 
 private struct CurrentTimeLine: View {
     let axis: TimeAxis
     let width: CGFloat
+    let isToday: Bool
 
-    private static let dotSize: CGFloat = 8
+    private static let todayThickness: CGFloat = 3
+    private static let otherThickness: CGFloat = 1
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -346,16 +355,10 @@ private struct CurrentTimeLine: View {
             let minute = Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + Double(parts.second ?? 0) / 60
 
             if let y = axis.y(atMinute: minute) {
-                ZStack(alignment: .leading) {
-                    Rectangle()
-                        .fill(UntisPalette.nowLine)
-                        .frame(width: width, height: 1.5)
-                    Circle()
-                        .fill(UntisPalette.nowLine)
-                        .frame(width: Self.dotSize, height: Self.dotSize)
-                }
-                .frame(width: width, height: Self.dotSize, alignment: .leading)
-                .offset(y: CGFloat(y) - Self.dotSize / 2)
+                Rectangle()
+                    .fill(UntisPalette.nowLine)
+                    .frame(width: width, height: isToday ? Self.todayThickness : Self.otherThickness)
+                    .offset(y: CGFloat(y) - (isToday ? Self.todayThickness : Self.otherThickness) / 2)
             }
         }
         // Drawn above the cards, but taps go through to the lesson underneath.

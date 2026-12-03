@@ -41,7 +41,8 @@ enum UntisPalette {
     static let changeHighlight = adaptive(light: "#007D64", dark: "#21C0A0")
 
     /// The red current-time line and its dot.
-    static let nowLine = Color(hex: "#F2382F")
+    /// Colour of the current-time line in the Untis app: field `o` of its colour scheme, #FF6033 in light and dark.
+    static let nowLine = Color(hex: "#FF6033")
     /// Background of the small "⋮" and "i" badges on lesson cards.
     static let badgeBackground = adaptive(light: "#1F2A33", dark: "#000000")
     /// Fill of the badge glyphs, as hard-coded in the Untis drawables.

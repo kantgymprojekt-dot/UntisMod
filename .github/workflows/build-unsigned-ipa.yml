@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the build that is still waiting or running, so builds do not queue up.
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build unsigned iPhone IPA
