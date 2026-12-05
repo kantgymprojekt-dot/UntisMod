@@ -346,7 +346,24 @@ private struct DayColumnView: View {
         return (cards, strips)
     }
 
+    /// Re-evaluated every 30 seconds so cards darken as soon as the time line has passed them.
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            content(now: context.date)
+        }
+    }
+
+    /// The Untis app: `entry.duration.end.isBefore(LocalDateTime.now())`.
+    static func hasEnded(_ entry: TimetableEntry, now: Date) -> Bool {
+        guard !entry.isPlaceholder, !entry.isHidden, !entry.endTime.isEmpty else { return false }
+        let minutes = UntisCalendar.minutes(fromClock: entry.endTime)
+        guard let end = UntisCalendar.calendar.date(byAdding: .minute, value: minutes, to: UntisCalendar.startOfDay(entry.date)) else {
+            return false
+        }
+        return end < now
+    }
+
+    private func content(now: Date) -> some View {
         let positioned = EntryLayout.position(entries)
         let placement = resolve(positioned)
         let gap = Self.horizontalGap
@@ -373,7 +390,8 @@ private struct DayColumnView: View {
                         zoom: zoom,
                         showRooms: showRooms,
                         showSubjectColours: showSubjectColours,
-                        classText: classLine.text(for: item.entry)
+                        classText: classLine.text(for: item.entry),
+                        isPast: Self.hasEnded(item.entry, now: now)
                     )
                     .frame(width: cardWidth, height: cardHeight)
                     .contentShape(Rectangle())
@@ -555,6 +573,9 @@ struct LessonBlockView: View {
     let showSubjectColours: Bool
     /// Classes line ("07A,07B,08A"), "" when it is not shown.
     var classText: String = ""
+    /// `true` once the period has ended (end < now). The Untis app then darkens the card (dark mode),
+    /// drops its outline (light mode) and halves the opacity of the colour bar.
+    var isPast: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -641,10 +662,15 @@ struct LessonBlockView: View {
     /// The lesson colour, or white (`GridColors.DEFAULT_GRID_COLOR`) when there is none or the option is off.
     private var barColour: Color {
         let hex = showSubjectColours && SubjectColour.isValid(entry.colorHex) ? entry.colorHex : "#FFFFFF"
-        return Color(hex: hex).opacity(colorScheme == .dark ? 0.5 : 1)
+        return Color(hex: hex).opacity(isPast ? 0.5 : 1)
     }
 
     private var primaryText: Color {
+        let base = baseText
+        return isPast ? base.opacity(0.72) : base
+    }
+
+    private var baseText: Color {
         switch entry.status {
         case .normal: return UntisPalette.lessonTitle
         case .cancelled: return UntisPalette.cancelledText
@@ -679,7 +705,7 @@ struct LessonBlockView: View {
         .padding(.trailing, 3)
         .padding(.vertical, CardMetrics.verticalPadding(forHeight: size.height))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(entry.status.fill)
+        .background(cardFill)
         .overlay {
             if isCancelled {
                 DiagonalHatch(spacing: 7)
@@ -703,7 +729,25 @@ struct LessonBlockView: View {
         .clipShape(shape)
         .overlay {
             // Exams, cancellations and changes get a clear outline; regular lessons a hairline.
-            shape.strokeBorder(isNormal ? UntisPalette.lessonBorder : accent, lineWidth: isNormal ? 0.65 : 1.6)
+            shape.strokeBorder(borderColour(accent: accent), lineWidth: isNormal ? 0.65 : 1.6)
+        }
+    }
+
+    /// Dark mode: periods that are over use `#323D45` for every state; everything else keeps its state colour.
+    private var cardFill: Color {
+        if isPast && colorScheme == .dark { return UntisPalette.pastBackground }
+        return entry.status.fill
+    }
+
+    /// Current / upcoming: state outline. Past: coloured outline in dark mode, no outline in light mode.
+    private func borderColour(accent: Color) -> Color {
+        if isNormal { return isPast && colorScheme == .dark ? Color.clear : UntisPalette.lessonBorder }
+        guard isPast else { return accent }
+        guard colorScheme == .dark else { return Color.clear }
+        switch entry.status {
+        case .cancelled: return UntisPalette.pastCancelledBorder
+        case .exam: return UntisPalette.pastExamBorder
+        default: return UntisPalette.pastChangeBorder
         }
     }
 

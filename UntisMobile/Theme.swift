@@ -30,6 +30,13 @@ enum UntisPalette {
     static let lessonTitle = adaptive(light: "#414D55", dark: "#FFFFFF")
     static let lessonSubtitle = adaptive(light: "#687680", dark: "#FFFFFF")
 
+    /// Periods that are already over, dark mode: `domain_state_*_bg_past` (#323D45) and `*_border_past`.
+    /// In light mode the normal state colours stay and the outline is transparent.
+    static let pastBackground = Color(hex: "#323D45")
+    static let pastCancelledBorder = Color(hex: "#DF0047")
+    static let pastChangeBorder = Color(hex: "#007D64")
+    static let pastExamBorder = Color(hex: "#C57D00")
+
     static let cancelledBackground = adaptive(light: "#FFF3F3", dark: "#81002E")
     static let cancelledBorder = adaptive(light: "#DF0047", dark: "#F03164")
     static let cancelledText = adaptive(light: "#7A1831", dark: "#FFE5EC")
