@@ -642,6 +642,8 @@ struct PositionedEntry: Identifiable {
     /// Leading edge and width as fractions (0...1) of the day column.
     var x: Double = 0
     var width: Double = 1
+    /// Entries that share a group lay out side by side (Untis `GridEntryGroup`).
+    var groupKey: Int = 0
 
     var id: String { entry.id }
 }
@@ -675,7 +677,8 @@ enum EntryLayout {
                     column: starts[index],
                     columns: columns,
                     x: Double(starts[index]) / Double(columns),
-                    width: Double(min(widths[index], columns - starts[index])) / Double(columns)
+                    width: Double(min(widths[index], columns - starts[index])) / Double(columns),
+                    groupKey: key
                 ))
             }
         }
@@ -692,6 +695,8 @@ enum EntryLayout {
         var cluster: [(entry: TimetableEntry, column: Int)] = []
         var columnEnds: [Int] = []
         var clusterEnd = 0
+        // Every cluster of overlapping lessons is its own group, like a server layout group.
+        var clusterKey = 1_000_000
 
         func flush() {
             let count = max(columnEnds.count, 1)
@@ -744,9 +749,11 @@ enum EntryLayout {
                     column: item.column,
                     columns: count,
                     x: starts[index] / Double(count),
-                    width: widths[index] / Double(count)
+                    width: widths[index] / Double(count),
+                    groupKey: clusterKey
                 ))
             }
+            clusterKey += 1
             cluster.removeAll()
             columnEnds.removeAll()
             clusterEnd = 0

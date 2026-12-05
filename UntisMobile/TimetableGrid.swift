@@ -289,9 +289,66 @@ private struct DayColumnView: View {
     static let horizontalGap: CGFloat = 3.5
     /// Inset at the top and bottom of every card, inside its period range (touching periods get a 5 pt gap).
     static let verticalInset: CGFloat = 2.5
+    /// GridEntryGroupCell: a column of parallel lessons is at least 47 dp wide (`x6p.c()`); what does not
+    /// fit is replaced by a 14 dp strip with the number of hidden lessons (`x6p.d()`, OverflowGridEntry).
+    static let minCardWidth: CGFloat = 47
+    static let overflowStripWidth: CGFloat = 14
+
+    private struct Placed: Identifiable {
+        let item: PositionedEntry
+        let x: CGFloat
+        let width: CGFloat
+        var id: String { item.id }
+    }
+
+    private struct Strip: Identifiable {
+        let id: Int
+        let first: TimetableEntry
+        let startRow: Int
+        let span: Int
+        let count: Int
+    }
+
+    /// Places the parallel lessons of each layout group; groups that are too wide for the column
+    /// show only as many columns as fit and get an overflow strip.
+    private func resolve(_ positioned: [PositionedEntry]) -> (cards: [Placed], strips: [Strip]) {
+        let maxVisible = max(1, Int(width / Self.minCardWidth))
+        var cards: [Placed] = []
+        var strips: [Strip] = []
+
+        for (key, members) in Dictionary(grouping: positioned, by: { $0.groupKey }).sorted(by: { $0.key < $1.key }) {
+            let columns = members.map { $0.columns }.max() ?? 1
+            guard columns > maxVisible else {
+                for item in members {
+                    cards.append(Placed(item: item, x: CGFloat(item.x) * width, width: CGFloat(item.width) * width))
+                }
+                continue
+            }
+
+            let visibleColumns = maxVisible
+            let columnWidth = (width - Self.overflowStripWidth) / CGFloat(visibleColumns)
+            var hidden: [TimetableEntry] = []
+            for item in members {
+                let spanColumns = max(1, Int((item.width * Double(columns)).rounded()))
+                if item.column >= visibleColumns {
+                    hidden.append(item.entry)
+                    continue
+                }
+                let visibleSpan = min(spanColumns, visibleColumns - item.column)
+                cards.append(Placed(item: item, x: CGFloat(item.column) * columnWidth, width: CGFloat(visibleSpan) * columnWidth))
+            }
+            if let first = hidden.first {
+                let startRow = members.map { $0.entry.startRow }.min() ?? first.startRow
+                let endRow = members.map { $0.entry.endRow }.max() ?? first.endRow
+                strips.append(Strip(id: key, first: first, startRow: startRow, span: max(1, endRow - startRow), count: hidden.count))
+            }
+        }
+        return (cards, strips)
+    }
 
     var body: some View {
         let positioned = EntryLayout.position(entries)
+        let placement = resolve(positioned)
         let gap = Self.horizontalGap
         let inset = Self.verticalInset
 
@@ -304,9 +361,10 @@ private struct DayColumnView: View {
                     .offset(y: CGFloat(row.top))
             }
 
-            ForEach(positioned) { item in
+            ForEach(placement.cards) { placed in
+                let item = placed.item
                 if let range = axis.frame(startRow: item.entry.startRow, span: item.entry.span) {
-                    let cardWidth = max(1, CGFloat(item.width) * width - gap)
+                    let cardWidth = max(1, placed.width - gap)
                     let cardHeight = max(1, CGFloat(range.bottom - range.top) - inset * 2)
 
                     LessonBlockView(
@@ -320,10 +378,27 @@ private struct DayColumnView: View {
                     .frame(width: cardWidth, height: cardHeight)
                     .contentShape(Rectangle())
                     .onTapGesture { onTap(item.entry) }
-                    .offset(x: CGFloat(item.x) * width + gap / 2, y: CGFloat(range.top) + inset)
+                    .offset(x: placed.x + gap / 2, y: CGFloat(range.top) + inset)
                 }
             }
 
+            ForEach(placement.strips) { strip in
+                if let range = axis.frame(startRow: strip.startRow, span: strip.span) {
+                    let stripHeight = max(1, CGFloat(range.bottom - range.top) - inset * 2)
+
+                    Text("\(strip.count)")
+                        .font(.system(size: 12, weight: .bold))
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
+                        .foregroundStyle(UntisPalette.lessonTitle)
+                        .frame(width: Self.overflowStripWidth, height: stripHeight)
+                        .background(UntisPalette.lessonBackground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .contentShape(Rectangle())
+                        // The detail page lists everything that runs at the same time as tabs.
+                        .onTapGesture { onTap(strip.first) }
+                        .offset(x: width - Self.overflowStripWidth, y: CGFloat(range.top) + inset)
+                }
+            }
 
             CurrentTimeLine(
                 axis: axis,
@@ -434,34 +509,31 @@ struct ClassLineRule {
 /// The font follows width and zoom (8–20 pt); when the lines do not fit the height, it shrinks a little
 /// and then lines drop out (room first, then teacher). The subject always stays.
 struct CardMetrics {
+    /// Lines are 14 sp apart for a 12 sp text in the Untis app (DefaultLayout), the same ratio as here.
     static let lineFactor: CGFloat = 1.18
-    static let verticalPadding: CGFloat = 5
     static let minFont: CGFloat = 8
-    static let maxFont: CGFloat = 20
+    static let baseFont: CGFloat = 14
 
     let fontSize: CGFloat
     let lines: Int
 
-    init(size: CGSize, zoom: CGFloat, wantedLines: Int) {
-        let zoomScale = min(max(zoom, 0.85), 1.4)
-        // Like Untis, the text keeps one size in day view, even in narrow parallel cards; only very
-        // narrow cards (week view with parallel lessons) shrink, down to 0.62.
-        let widthScale = min(1, max(0.62, (size.width - 10) / 50))
-        let base = min(Self.maxFont, max(Self.minFont, 14 * zoomScale * widthScale))
-        let available = max(0, size.height - Self.verticalPadding * 2)
+    /// PeriodCell.calculatePadding: the vertical padding depends on the card height only.
+    /// Under 19 dp it is 1 dp, from 19 dp to 23 dp it is 2 dp, from 23 dp on it is 4 dp.
+    static func verticalPadding(forHeight height: CGFloat) -> CGFloat {
+        if height < 19 { return 1 }
+        if height < 23 { return 2 }
+        return 4
+    }
 
-        var chosenFont = base
-        var chosenLines = 1
-        for count in stride(from: max(1, wantedLines), through: 1, by: -1) {
-            let fitting = available / (CGFloat(count) * Self.lineFactor)
-            if count == 1 || fitting >= max(Self.minFont, base * 0.82) {
-                chosenFont = min(base, fitting)
-                chosenLines = count
-                break
-            }
-        }
-        fontSize = min(Self.maxFont, max(Self.minFont, chosenFont))
-        lines = chosenLines
+    init(size: CGSize, zoom: CGFloat, wantedLines: Int) {
+        // The Untis app never scales the text with the zoom level or with the column width. Week view
+        // and narrow cards keep the same size; long words are cut with "…" and the number of lines
+        // follows the card height: floor(contentHeight / lineHeight), where 0.9...1.0 still counts as one.
+        fontSize = Self.baseFont
+        let content = max(0, size.height - Self.verticalPadding(forHeight: size.height) * 2)
+        let ratio = content / (Self.baseFont * Self.lineFactor)
+        let fitting = (0.9...1.0).contains(ratio) ? 1 : Int(ratio)
+        lines = min(max(0, fitting), max(1, wantedLines))
     }
 }
 
@@ -605,7 +677,7 @@ struct LessonBlockView: View {
         }
         .padding(.leading, textLeading)
         .padding(.trailing, 3)
-        .padding(.vertical, CardMetrics.verticalPadding)
+        .padding(.vertical, CardMetrics.verticalPadding(forHeight: size.height))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(entry.status.fill)
         .overlay {
