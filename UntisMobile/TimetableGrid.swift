@@ -363,6 +363,7 @@ private struct DayColumnView: View {
         return end < now
     }
 
+    @ViewBuilder
     private func content(now: Date) -> some View {
         let positioned = EntryLayout.position(entries)
         let placement = resolve(positioned)
